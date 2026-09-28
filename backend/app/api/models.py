@@ -18,7 +18,8 @@ from app.schemas.models import ModelCreate, ModelRead, ModelUpdate
 router = APIRouter(prefix="/models", tags=["models"])
 
 
-@router.get("/", response_model=list[ModelRead], summary="List all registered models")
+@router.get("", response_model=list[ModelRead], summary="List all registered models")
+@router.get("/", response_model=list[ModelRead], include_in_schema=False)
 async def list_models(
     provider_id: str | None = None,
     capability: str | None = None,

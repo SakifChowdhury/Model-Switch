@@ -18,7 +18,8 @@ from app.schemas.models import RoutingRequestRead
 router = APIRouter(prefix="/requests", tags=["requests"])
 
 
-@router.get("/", response_model=list[RoutingRequestRead], summary="List recent routing requests")
+@router.get("", response_model=list[RoutingRequestRead], summary="List recent routing requests")
+@router.get("/", response_model=list[RoutingRequestRead], include_in_schema=False)
 async def list_requests(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),

@@ -18,7 +18,8 @@ from app.schemas.models import ProviderCreate, ProviderRead, ProviderUpdate
 router = APIRouter(prefix="/providers", tags=["providers"])
 
 
-@router.get("/", response_model=list[ProviderRead], summary="List all registered providers")
+@router.get("", response_model=list[ProviderRead], summary="List all registered providers")
+@router.get("/", response_model=list[ProviderRead], include_in_schema=False)
 async def list_providers(session: AsyncSession = Depends(db_session)) -> list[ProviderRead]:
     result = await session.execute(select(Provider).order_by(Provider.name))
     providers = result.scalars().all()

@@ -34,7 +34,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/health", tags=["health"])
 
 
-@router.get("/", response_model=HealthResponse, summary="Overall system health check")
+@router.get("", response_model=HealthResponse, summary="Overall system health check")
+@router.get("/", response_model=HealthResponse, include_in_schema=False)
 async def health_check(session: AsyncSession = Depends(db_session)) -> HealthResponse:
     try:
         result = await session.execute(
