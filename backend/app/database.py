@@ -138,6 +138,17 @@ async def seed_default_providers_if_empty() -> None:
 
 
 
+_db_initialized = False
+
+
+async def ensure_db_initialized() -> None:
+    """Ensure tables and seed providers are created on first access in serverless environments."""
+    global _db_initialized
+    if not _db_initialized:
+        await init_db()
+        _db_initialized = True
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FastAPI dependency
 # ─────────────────────────────────────────────────────────────────────────────
@@ -145,6 +156,7 @@ async def seed_default_providers_if_empty() -> None:
 @asynccontextmanager
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Async context manager that yields a database session."""
+    await ensure_db_initialized()
     factory = get_session_factory()
     async with factory() as session:
         try:
