@@ -38,13 +38,8 @@ router = APIRouter(prefix="/health", tags=["health"])
 @router.get("/", response_model=HealthResponse, include_in_schema=False)
 async def health_check(session: AsyncSession = Depends(db_session)) -> HealthResponse:
     try:
-        result = await session.execute(
-            select(
-                Model.health_status,
-                func.count(Model.id).label("count"),
-            ).group_by(Model.health_status)
-        )
-        rows = result.all()
+        models_result = await session.execute(select(Model))
+        models = models_result.scalars().all()
     except Exception as exc:
         logger.error("DB health check failed: %s", exc)
         return HealthResponse(
@@ -56,17 +51,10 @@ async def health_check(session: AsyncSession = Depends(db_session)) -> HealthRes
             models_disabled=0,
         )
 
-    counts: dict[str, int] = {row[0]: row[1] for row in rows}
-
-    # Count disabled models separately.
-    disabled_result = await session.execute(
-        select(func.count(Model.id)).where(Model.is_enabled.is_(False))
-    )
-    disabled_count = disabled_result.scalar() or 0
-
-    healthy = counts.get(ModelHealthStatus.HEALTHY, 0)
-    degraded = counts.get(ModelHealthStatus.DEGRADED, 0)
-    unhealthy = counts.get(ModelHealthStatus.UNHEALTHY, 0)
+    healthy = sum(1 for m in models if m.health_status == ModelHealthStatus.HEALTHY and m.is_enabled)
+    degraded = sum(1 for m in models if m.health_status == ModelHealthStatus.DEGRADED and m.is_enabled)
+    unhealthy = sum(1 for m in models if m.health_status == ModelHealthStatus.UNHEALTHY and m.is_enabled)
+    disabled = sum(1 for m in models if not m.is_enabled)
 
     overall = "healthy" if unhealthy == 0 and degraded == 0 else (
         "degraded" if unhealthy == 0 else "unhealthy"
@@ -74,11 +62,11 @@ async def health_check(session: AsyncSession = Depends(db_session)) -> HealthRes
 
     return HealthResponse(
         status=overall,
-        database="ok",
+        database="connected",
         models_healthy=healthy,
         models_degraded=degraded,
         models_unhealthy=unhealthy,
-        models_disabled=disabled_count,
+        models_disabled=disabled,
     )
 
 
