@@ -43,6 +43,16 @@ class Settings(BaseSettings):
         description="SQLAlchemy async-compatible database URL.",
     )
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _adjust_db_url_for_serverless(cls, v: str | None) -> str:
+        import os
+        if v is None or v == "sqlite+aiosqlite:///./model_router.db":
+            if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+                return "sqlite+aiosqlite:////tmp/model_router.db"
+            return "sqlite+aiosqlite:///./model_router.db"
+        return v
+
     # ------------------------------------------------------------------ #
     # Router behaviour
     # ------------------------------------------------------------------ #
