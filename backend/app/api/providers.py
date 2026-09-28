@@ -1,0 +1,118 @@
+"""
+api/providers.py
+----------------
+CRUD endpoints for managing registered providers.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import db_session
+from app.models.db import Provider
+from app.providers.base import AdapterRegistry
+from app.schemas.models import ProviderCreate, ProviderRead, ProviderUpdate
+
+router = APIRouter(prefix="/providers", tags=["providers"])
+
+
+@router.get("/", response_model=list[ProviderRead], summary="List all registered providers")
+async def list_providers(session: AsyncSession = Depends(db_session)) -> list[ProviderRead]:
+    result = await session.execute(select(Provider).order_by(Provider.name))
+    providers = result.scalars().all()
+    return [ProviderRead.model_validate(p) for p in providers]
+
+
+@router.post(
+    "/",
+    response_model=ProviderRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new provider",
+)
+async def create_provider(
+    payload: ProviderCreate,
+    session: AsyncSession = Depends(db_session),
+) -> ProviderRead:
+    # Validate that the adapter type is known before writing to DB.
+    known = AdapterRegistry.available_types()
+    if known and payload.adapter_type not in known:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown adapter_type '{payload.adapter_type}'. "
+            f"Registered types: {known}.",
+        )
+
+    # Check uniqueness.
+    existing = await session.execute(
+        select(Provider).where(Provider.name == payload.name)
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Provider with name '{payload.name}' already exists.",
+        )
+
+    provider = Provider(**payload.model_dump())
+    session.add(provider)
+    await session.flush()
+    await session.refresh(provider)
+    return ProviderRead.model_validate(provider)
+
+
+@router.get("/{provider_id}", response_model=ProviderRead, summary="Get a provider by ID")
+async def get_provider(
+    provider_id: str, session: AsyncSession = Depends(db_session)
+) -> ProviderRead:
+    provider = await _get_or_404(provider_id, session)
+    return ProviderRead.model_validate(provider)
+
+
+@router.patch("/{provider_id}", response_model=ProviderRead, summary="Update a provider")
+async def update_provider(
+    provider_id: str,
+    payload: ProviderUpdate,
+    session: AsyncSession = Depends(db_session),
+) -> ProviderRead:
+    provider = await _get_or_404(provider_id, session)
+    for field, value in payload.model_dump(exclude_none=True).items():
+        setattr(provider, field, value)
+    await session.flush()
+    await session.refresh(provider)
+    return ProviderRead.model_validate(provider)
+
+
+@router.delete(
+    "/{provider_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a provider and all its models",
+)
+async def delete_provider(
+    provider_id: str, session: AsyncSession = Depends(db_session)
+) -> None:
+    provider = await _get_or_404(provider_id, session)
+    await session.delete(provider)
+    await session.flush()
+
+
+@router.get(
+    "/adapter-types/available",
+    response_model=list[str],
+    summary="List registered adapter type slugs",
+)
+async def list_adapter_types() -> list[str]:
+    return AdapterRegistry.available_types()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def _get_or_404(provider_id: str, session: AsyncSession) -> Provider:
+    result = await session.execute(select(Provider).where(Provider.id == provider_id))
+    provider = result.scalar_one_or_none()
+    if provider is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Provider '{provider_id}' not found.",
+        )
+    return provider

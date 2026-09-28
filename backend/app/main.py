@@ -1,0 +1,155 @@
+"""
+main.py
+-------
+FastAPI application entry point.
+
+Startup sequence:
+  1. Initialise the database (create tables).
+  2. Mount all API routers.
+  3. Register global exception handlers.
+  4. Configure CORS.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api import health, models, providers, router_api
+import app.providers  # noqa: F401 - Register provider adapters
+from app.config import get_settings
+from app.core.exceptions import (
+    AllModelsFailedError,
+    ConfigurationError,
+    NoEligibleModelError,
+    ProviderError,
+    RouterBaseError,
+)
+from app.database import init_db
+
+logger = logging.getLogger(__name__)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lifespan
+# ─────────────────────────────────────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    settings = get_settings()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    logger.info("Starting %s v%s", settings.app_name, settings.app_version)
+    await init_db()
+    logger.info("Database initialised.")
+    yield
+    logger.info("Shutting down.")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Application factory
+# ─────────────────────────────────────────────────────────────────────────────
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description=(
+            "Local-first AI Model Router — register multiple providers and models, "
+            "route requests to the best available model, and fall back automatically."
+        ),
+        docs_url="/docs",
+        redoc_url="/redoc",
+        lifespan=lifespan,
+    )
+
+    # ── CORS ──────────────────────────────────────────────────────────────
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # ── Routers ───────────────────────────────────────────────────────────
+    app.include_router(providers.router, prefix="/api/v1")
+    app.include_router(models.router, prefix="/api/v1")
+    app.include_router(router_api.router, prefix="/api/v1")
+    app.include_router(health.router, prefix="/api/v1")
+
+    # ── Global exception handlers ─────────────────────────────────────────
+    @app.exception_handler(NoEligibleModelError)
+    async def _no_eligible_model(request: Request, exc: NoEligibleModelError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(AllModelsFailedError)
+    async def _all_failed(request: Request, exc: AllModelsFailedError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "attempted": exc.attempted,
+                }
+            },
+        )
+
+    @app.exception_handler(ProviderError)
+    async def _provider_error(request: Request, exc: ProviderError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code or 502,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(ConfigurationError)
+    async def _config_error(request: Request, exc: ConfigurationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(RouterBaseError)
+    async def _base_error(request: Request, exc: RouterBaseError) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    # ── Root probe ────────────────────────────────────────────────────────
+    @app.get("/", include_in_schema=False)
+    async def root() -> dict:
+        return {
+            "name": settings.app_name,
+            "version": settings.app_version,
+            "docs": "/docs",
+        }
+
+    return app
+
+
+app = create_app()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dev server entry point
+# ─────────────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    import uvicorn
+
+    s = get_settings()
+    uvicorn.run("app.main:app", host=s.host, port=s.port, reload=s.debug)
