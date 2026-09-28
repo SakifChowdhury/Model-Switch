@@ -131,12 +131,18 @@ def create_app() -> FastAPI:
 
     # ── Root probe ────────────────────────────────────────────────────────
     @app.get("/", include_in_schema=False)
+    @app.get("/api", include_in_schema=False)
+    @app.get("/api/", include_in_schema=False)
     async def root() -> dict:
         return {
             "name": settings.app_name,
             "version": settings.app_version,
+            "status": "healthy",
             "docs": "/docs",
+            "health": "/api/v1/health",
+            "chat": "/api/v1/chat/completions",
         }
+
 
     return app
 

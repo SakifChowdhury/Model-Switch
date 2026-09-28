@@ -78,9 +78,64 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def init_db() -> None:
-    """Create all tables that do not yet exist (idempotent)."""
+    """Create all tables that do not yet exist and seed default providers if empty (idempotent)."""
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await seed_default_providers_if_empty()
+
+
+async def seed_default_providers_if_empty() -> None:
+    """Register initial Groq and Google Gemini providers and models if DB is empty."""
+    from sqlalchemy import select
+    from app.models.db import Model, Provider, ProviderStatus
+
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await session.execute(select(Provider))
+        if result.scalars().first() is not None:
+            return
+
+        groq_p = Provider(
+            name="groq",
+            display_name="Groq Cloud",
+            adapter_type="groq",
+            api_key_env_var="GROQ_API_KEY",
+            status=ProviderStatus.ACTIVE,
+        )
+        session.add(groq_p)
+        await session.flush()
+
+        groq_m = Model(
+            provider_id=groq_p.id,
+            model_id="llama-3.1-8b-instant",
+            display_name="Groq Llama 3.1 8B Instant",
+            capabilities=["chat", "fast"],
+            priority=1,
+            is_enabled=True,
+        )
+        session.add(groq_m)
+
+        google_p = Provider(
+            name="google",
+            display_name="Google Gemini",
+            adapter_type="google",
+            api_key_env_var="GEMINI_API_KEY",
+            status=ProviderStatus.ACTIVE,
+        )
+        session.add(google_p)
+        await session.flush()
+
+        google_m = Model(
+            provider_id=google_p.id,
+            model_id="gemini-2.5-flash",
+            display_name="Gemini 2.5 Flash",
+            capabilities=["chat", "fast", "general"],
+            priority=2,
+            is_enabled=True,
+        )
+        session.add(google_m)
+        await session.commit()
+
 
 
 # ─────────────────────────────────────────────────────────────────────────────
