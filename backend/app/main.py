@@ -20,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import health, models, providers, router_api
+from app.api import health, models, providers, requests_api, router_api
 import app.providers  # noqa: F401 - Register provider adapters
 from app.config import get_settings
 from app.core.exceptions import (
@@ -86,6 +86,8 @@ def create_app() -> FastAPI:
     app.include_router(models.router, prefix="/api/v1")
     app.include_router(router_api.router, prefix="/api/v1")
     app.include_router(health.router, prefix="/api/v1")
+    app.include_router(requests_api.router, prefix="/api/v1")
+
 
     # ── Global exception handlers ─────────────────────────────────────────
     @app.exception_handler(NoEligibleModelError)

@@ -74,9 +74,10 @@ class Settings(BaseSettings):
     # CORS / server
     # ------------------------------------------------------------------ #
     cors_origins: list[str] = Field(
-        default=["http://localhost:3000", "http://127.0.0.1:3000"],
+        default=["*"],
         description="Allowed CORS origins for the frontend.",
     )
+
     host: str = "127.0.0.1"
     port: int = 8000
 

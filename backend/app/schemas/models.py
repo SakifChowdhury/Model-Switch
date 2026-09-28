@@ -303,6 +303,37 @@ class DashboardStats(_Base):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Request telemetry schemas
+# ─────────────────────────────────────────────────────────────────────────────
+
+class RequestAttemptRead(_Base):
+    id: str
+    attempt_number: int
+    model_id: str | None
+    status: str
+    latency_ms: float | None
+    error_code: str | None
+    error_message: str | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+    created_at: datetime
+
+
+class RoutingRequestRead(_Base):
+    id: str
+    requested_capability: str | None
+    status: str
+    winning_model_id: str | None
+    total_latency_ms: float | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+    created_at: datetime
+    attempts: list[RequestAttemptRead] = []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Generic API envelope
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -314,3 +345,4 @@ class ErrorDetail(_Base):
 
 class APIError(_Base):
     error: ErrorDetail
+
