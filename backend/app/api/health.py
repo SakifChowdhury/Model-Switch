@@ -42,7 +42,6 @@ async def health_check(session: AsyncSession = Depends(db_session)) -> HealthRes
             select(
                 Model.health_status,
                 func.count(Model.id).label("count"),
-                func.sum(func.cast(~Model.is_enabled, int)).label("disabled_count"),
             ).group_by(Model.health_status)
         )
         rows = result.all()
