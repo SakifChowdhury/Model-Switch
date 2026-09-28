@@ -1,7 +1,16 @@
+# Environment files
 .env
+.env*.local
+.env.development
+.env.production
+!.env.example
+
+# Databases
 *.db
 *.db-shm
 *.db-wal
+
+# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -10,5 +19,12 @@ venv/
 .ruff_cache/
 dist/
 *.egg-info/
+
+# Next.js & Node
 node_modules/
 .next/
+/out/
+/build
+.vercel
+*.tsbuildinfo
+next-env.d.ts
