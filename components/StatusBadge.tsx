@@ -7,11 +7,12 @@ interface StatusBadgeProps {
 }
 
 export function StatusBadge({ status, className = "", size = "md" }: StatusBadgeProps) {
-  const norm = status.toLowerCase();
+  const safeStatus = status || "unknown";
+  const norm = safeStatus.toLowerCase();
 
   let colors = "bg-zinc-800 text-zinc-300 border-zinc-700";
   let dotColor = "bg-zinc-400";
-  let label = status;
+  let label = safeStatus;
 
   if (norm === "healthy" || norm === "active" || norm === "success") {
     colors = "bg-emerald-950/50 text-emerald-300 border-emerald-800/60";

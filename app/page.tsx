@@ -115,10 +115,10 @@ export default function DashboardPage() {
             <h1 className="text-xl font-mono font-bold tracking-tight text-zinc-100">
               MODEL ROUTER
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-800/80">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              System Online
-            </span>
+            <StatusBadge
+              status={health ? health.status : loading ? "inactive" : "error"}
+              size="sm"
+            />
           </div>
           <p className="text-xs font-mono text-zinc-400">
             AI inference routing, capability matching & automated multi-provider failover
@@ -206,8 +206,12 @@ export default function DashboardPage() {
             </div>
             <div>
               <span className="text-zinc-400">Database:</span>{" "}
-              <span className="text-emerald-400 font-semibold uppercase">
-                {health?.database || "Connected"}
+              <span
+                className={`font-semibold uppercase ${
+                  health?.database === "connected" ? "text-emerald-400" : "text-rose-400"
+                }`}
+              >
+                {health?.database || "Unavailable"}
               </span>
             </div>
           </div>

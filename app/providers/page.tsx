@@ -178,9 +178,9 @@ export default function ProvidersPage() {
 
                 {/* Footer security tag */}
                 <div className="pt-3 border-t border-zinc-800/80 text-xs flex items-center justify-between text-zinc-500">
-                  <span className="inline-flex items-center gap-1 text-emerald-400 font-mono text-[11px]">
+                  <span className="inline-flex items-center gap-1 text-zinc-400 font-mono text-[11px]">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    Env Configured
+                    Key via server env
                   </span>
                   <span className="text-[10px] font-mono text-zinc-400">
                     {isOnline ? "Runtime Active" : "Disabled"}
