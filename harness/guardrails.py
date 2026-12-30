@@ -63,16 +63,29 @@ class ApprovalGate:
     prompt_fn: PromptFn = _default_terminal_prompt
     auto_approve: bool = False
     always_allowed: set[str] = field(default_factory=set)
+    always_allowed_shell_commands: set[str] = field(default_factory=set)
 
     def check(self, tool_name: str, needs_approval: bool, args: dict[str, Any]) -> str | None:
-        if not needs_approval or self.auto_approve or tool_name in self.always_allowed:
+        if not needs_approval or self.auto_approve:
+            return None
+
+        if tool_name == "shell":
+            cmd = str(args.get("command", "")).strip()
+            if cmd and cmd in self.always_allowed_shell_commands:
+                return None
+        elif tool_name in self.always_allowed:
             return None
 
         decision = self.prompt_fn(tool_name, args).strip().lower()
         if decision in ("y", "yes"):
             return None
         if decision in ("a", "always"):
-            self.always_allowed.add(tool_name)
+            if tool_name == "shell":
+                cmd = str(args.get("command", "")).strip()
+                if cmd:
+                    self.always_allowed_shell_commands.add(cmd)
+            else:
+                self.always_allowed.add(tool_name)
             return None
 
         return (

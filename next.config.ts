@@ -1,9 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   async rewrites() {
     return [
       {
@@ -19,11 +16,18 @@ const nextConfig: NextConfig = {
         destination: "/api/index.py",
       },
       {
-        source: "/api/:path*",
+        source: "/api/v1/:path*",
         destination:
           process.env.NODE_ENV === "development"
-            ? "http://127.0.0.1:8000/api/:path*"
-            : "/api/:path*",
+            ? "http://127.0.0.1:8000/api/v1/:path*"
+            : "/api/index.py",
+      },
+      {
+        source: "/v1/:path*",
+        destination:
+          process.env.NODE_ENV === "development"
+            ? "http://127.0.0.1:8000/v1/:path*"
+            : "/api/index.py",
       },
     ];
   },

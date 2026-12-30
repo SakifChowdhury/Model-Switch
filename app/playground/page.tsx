@@ -100,27 +100,28 @@ export default function PlaygroundPage() {
     try {
       const result = await sendChatCompletion(payload);
       setResponse(result);
-    } catch (err: any) {
-      let friendlyMessage = err.message || "Failed to execute request";
+    } catch (err: unknown) {
+      const apiErr = err as { message?: string; status?: number; code?: string };
+      let friendlyMessage = apiErr?.message || "Failed to execute request";
 
-      if (err.status === 401) {
+      if (apiErr?.status === 401) {
         friendlyMessage =
           "Authentication Error (401): Provider rejected credentials. Ensure provider API key is set in environment.";
-      } else if (err.status === 429) {
+      } else if (apiErr?.status === 429) {
         friendlyMessage =
           "Rate Limit Exceeded (429): Selected provider is rate limited and no alternative fallback succeeded.";
-      } else if (err.status === 503) {
+      } else if (apiErr?.status === 503) {
         friendlyMessage =
           "Service Unavailable (503): No healthy or eligible models matched the routing criteria.";
-      } else if (err.status === 500) {
+      } else if (apiErr?.status === 500) {
         friendlyMessage =
           "Internal Server Error (500): The router encountered an unexpected error.";
       }
 
       setError({
         message: friendlyMessage,
-        code: err.code || `HTTP_${err.status || 0}`,
-        status: err.status,
+        code: apiErr?.code || `HTTP_${apiErr?.status || 0}`,
+        status: apiErr?.status,
       });
     } finally {
       setSending(false);

@@ -46,7 +46,10 @@ export default function RequestsPage() {
   };
 
   useEffect(() => {
-    fetchRequests();
+    const t = setTimeout(() => {
+      void fetchRequests();
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const filteredRequests = useMemo(() => {

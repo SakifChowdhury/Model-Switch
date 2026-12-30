@@ -34,8 +34,59 @@ _IGNORED_DIRS = {
 }
 
 
-def _resolve_workspace_path(workspace: Path, rel_or_abs: str) -> Path:
-    """Resolve a path and ensure it stays inside the workspace."""
+_SENSITIVE_ENV_TOKENS = (
+    "KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "AUTH",
+    "DATABASE_URL",
+)
+
+_SENSITIVE_FILENAMES = {
+    ".env",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "credentials.json",
+    "secrets.json",
+}
+
+_SENSITIVE_EXTENSIONS = {".pem", ".key", ".p12", ".pfx", ".jks"}
+
+
+def _sanitized_shell_env() -> dict[str, str]:
+    """Return a copy of os.environ with API keys, tokens, and secrets stripped."""
+    clean: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if any(tok in ku for tok in _SENSITIVE_ENV_TOKENS):
+            continue
+        clean[k] = v
+    return clean
+
+
+def _is_sensitive_path(path: Path) -> bool:
+    name = path.name.lower()
+    if name in (".env.example", ".env.sample", ".env.template"):
+        return False
+    if name == ".env" or name.startswith(".env."):
+        return True
+    if name in _SENSITIVE_FILENAMES or name.startswith("id_rsa") or name.startswith("id_ed25519"):
+        return True
+    if path.suffix.lower() in _SENSITIVE_EXTENSIONS:
+        return True
+    return False
+
+
+def _resolve_workspace_path(workspace: Path, rel_or_abs: str, *, allow_secrets: bool = False) -> Path:
+    """Resolve a path, ensure it stays inside workspace, and block secret files by default."""
     root = workspace.resolve()
     candidate = Path(rel_or_abs)
     resolved = (candidate if candidate.is_absolute() else root / candidate).resolve()
@@ -45,6 +96,10 @@ def _resolve_workspace_path(workspace: Path, rel_or_abs: str) -> Path:
         raise ValueError(
             f"Path '{rel_or_abs}' escapes workspace root '{root}'."
         ) from exc
+    if not allow_secrets and _is_sensitive_path(resolved):
+        raise PermissionError(
+            f"Access to sensitive file '{rel_or_abs}' is blocked by default."
+        )
     return resolved
 
 
@@ -162,6 +217,7 @@ def build_coding_tools(
             proc = subprocess.run(
                 cmd_args,
                 cwd=str(ws),
+                env=_sanitized_shell_env(),
                 capture_output=True,
                 text=True,
                 timeout=timeout,

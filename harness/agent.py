@@ -370,28 +370,22 @@ def run_agent(
                 tool_name = fn.get("name", "")
                 raw_args = fn.get("arguments", "{}")
 
-                try:
-                    parsed_args = (
-                        json.loads(raw_args)
-                        if isinstance(raw_args, str) and raw_args.strip()
-                        else (raw_args if isinstance(raw_args, dict) else {})
-                    )
-                except json.JSONDecodeError:
-                    parsed_args = {}
-
-                cb.on_tool_call(tool_name, parsed_args if isinstance(parsed_args, dict) else {})
-
-                tool_obj = registry.get(tool_name)
-                denial = gate.check(
-                    tool_name,
-                    tool_obj.needs_approval if tool_obj else False,
-                    parsed_args if isinstance(parsed_args, dict) else {},
-                )
-
-                if denial is not None:
-                    result_text = denial
+                parsed_args, val_err = registry.validate_arguments(tool_name, raw_args)
+                if val_err is not None:
+                    result_text = val_err
                 else:
-                    result_text = registry.execute(tool_name, raw_args)
+                    assert parsed_args is not None
+                    cb.on_tool_call(tool_name, parsed_args)
+                    tool_obj = registry.get(tool_name)
+                    denial = gate.check(
+                        tool_name,
+                        tool_obj.needs_approval if tool_obj else False,
+                        parsed_args,
+                    )
+                    if denial is not None:
+                        result_text = denial
+                    else:
+                        result_text = registry.execute(tool_name, parsed_args)
 
                 trimmed = trim_tool_output(result_text, max_chars=config.max_tool_output_chars)
                 cb.on_tool_result(tool_name, trimmed)

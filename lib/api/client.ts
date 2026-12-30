@@ -1,13 +1,16 @@
 /**
  * Centralized API client for communicating with the AI Model Router backend.
+ *
+ * Browser calls always go through the Next.js server-side proxy (`/api/proxy/*`)
+ * so ROUTER_API_KEY and ADMIN_API_KEY never enter the browser bundle.
  */
 
 export class ApiError extends Error {
   status: number;
   code?: string;
-  details?: any;
+  details?: unknown;
 
-  constructor(message: string, status: number, code?: string, details?: any) {
+  constructor(message: string, status: number, code?: string, details?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -17,16 +20,16 @@ export class ApiError extends Error {
 }
 
 export function getBaseUrl(): string {
-  // 1. Explicit env var (local or production deployed backend)
-  if (process.env.NEXT_PUBLIC_API_BASE_URL) {
-    return process.env.NEXT_PUBLIC_API_BASE_URL.replace(/\/+$/, "");
-  }
-  // 2. Browser window origin fallback
+  // Browser calls always route through the same-origin Next.js server proxy.
   if (typeof window !== "undefined") {
-    return window.location.origin;
+    return "/api/proxy";
   }
-  // 3. SSR fallback to local default backend
-  return "http://localhost:8000";
+  // SSR fallback directly to backend URL
+  return (
+    process.env.BACKEND_API_URL ||
+    process.env.NEXT_PUBLIC_API_BASE_URL ||
+    "http://127.0.0.1:8000"
+  ).replace(/\/+$/, "");
 }
 
 export async function apiClient<T>(
@@ -34,7 +37,8 @@ export async function apiClient<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const baseUrl = getBaseUrl();
-  const url = `${baseUrl}${endpoint.startsWith("/") ? "" : "/"}${endpoint}`;
+  const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  const url = `${baseUrl}${normalizedEndpoint}`;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -45,13 +49,14 @@ export async function apiClient<T>(
   try {
     const res = await fetch(url, {
       ...options,
+      credentials: "same-origin",
       headers,
     });
 
     if (!res.ok) {
       let errorMessage = `HTTP error ${res.status}: ${res.statusText}`;
       let errorCode: string | undefined;
-      let details: any;
+      let details: unknown;
 
       try {
         const errorJson = await res.json();
@@ -79,15 +84,14 @@ export async function apiClient<T>(
     }
 
     return await res.json();
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof ApiError) {
       throw err;
     }
-    // Network or abort errors
-    throw new ApiError(
-      err.message || "Failed to communicate with the Model Router server. Ensure backend is running.",
-      0,
-      "network_error"
-    );
+    const msg =
+      err instanceof Error
+        ? err.message
+        : "Failed to communicate with the Model Router server. Ensure backend is running.";
+    throw new ApiError(msg, 0, "network_error");
   }
 }

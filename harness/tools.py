@@ -59,26 +59,46 @@ class ToolRegistry:
     def openai_schemas(self) -> list[dict[str, Any]]:
         return [t.to_openai_schema() for t in self._tools.values()]
 
-    def execute(self, name: str, raw_arguments: str | dict[str, Any]) -> str:
-        """Parse arguments and execute the named tool, returning a string result."""
+    def validate_arguments(
+        self, name: str, raw_arguments: str | dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Parse and validate tool arguments against required schema fields."""
         tool = self.get(name)
         if tool is None:
             known = ", ".join(self.names()) or "(none)"
-            return f"Error: unknown tool '{name}'. Available tools: {known}."
+            return None, f"Error: unknown tool '{name}'. Available tools: {known}."
 
         if isinstance(raw_arguments, str):
             try:
                 args = json.loads(raw_arguments) if raw_arguments.strip() else {}
             except json.JSONDecodeError as exc:
-                return f"Error: invalid JSON arguments for '{name}': {exc}"
+                return None, f"Error: invalid JSON arguments for '{name}': {exc}"
         elif isinstance(raw_arguments, dict):
             args = raw_arguments
         else:
-            return f"Error: arguments for '{name}' must be a JSON object."
+            return None, f"Error: arguments for '{name}' must be a JSON object."
 
         if not isinstance(args, dict):
-            return f"Error: arguments for '{name}' must decode to a JSON object."
+            return None, f"Error: arguments for '{name}' must decode to a JSON object."
 
+        required = tool.parameters.get("required") or []
+        missing = [
+            req for req in required if req not in args or args[req] is None or args[req] == ""
+        ]
+        if missing:
+            return (
+                None,
+                f"Error: missing required argument(s) for '{name}': {', '.join(missing)}.",
+            )
+        return args, None
+
+    def execute(self, name: str, raw_arguments: str | dict[str, Any]) -> str:
+        """Validate arguments and execute the named tool, returning a string result."""
+        args, err = self.validate_arguments(name, raw_arguments)
+        if err is not None:
+            return err
+        tool = self.get(name)
+        assert tool is not None and args is not None
         try:
             result = tool.run(args)
             return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)

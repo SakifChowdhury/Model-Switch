@@ -101,7 +101,7 @@ export interface RouterRequest {
   required_capabilities?: string[];
   temperature?: number;
   max_tokens?: number;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface RouterResponse {
@@ -119,7 +119,7 @@ export interface RouterResponse {
   success: boolean;
   status: string;
   error?: string | null;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface RequestAttemptRead {

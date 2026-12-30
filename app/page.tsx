@@ -62,8 +62,8 @@ export default function DashboardPage() {
       setModels(modelsData);
       setProviders(providersData);
       setRecentRequests(requestsData);
-    } catch (err: any) {
-      setError(err.message || "Failed to load dashboard data");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load dashboard data");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -71,9 +71,16 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
-    loadDashboardData();
-    const interval = setInterval(loadDashboardData, 25000);
-    return () => clearInterval(interval);
+    const t = setTimeout(() => {
+      void loadDashboardData();
+    }, 0);
+    const interval = setInterval(() => {
+      void loadDashboardData();
+    }, 25000);
+    return () => {
+      clearTimeout(t);
+      clearInterval(interval);
+    };
   }, []);
 
   function handleManualRefresh() {

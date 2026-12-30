@@ -48,7 +48,10 @@ export default function ProvidersPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    const t = setTimeout(() => {
+      void fetchData();
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   // Compute model counts per provider

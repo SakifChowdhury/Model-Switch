@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  hasValidSession,
+  isAllowedProxyPath,
+  isAuthMisconfigured,
+  isAuthRequired,
+  verifyCsrfOrigin,
+} from "@/lib/auth";
 
 /**
  * Server-side proxy for the Model Switcher backend.
  *
  * Keeps ROUTER_API_KEY and ADMIN_API_KEY strictly on the server (never exposed
- * in browser bundles or NEXT_PUBLIC_* variables).
+ * in browser bundles or NEXT_PUBLIC_* variables), enforces dashboard login when
+ * hosted or password-protected, enforces CSRF origin checks on mutations, and
+ * restricts forwarding to the exact paths the dashboard needs.
  */
 const BACKEND_URL = (
   process.env.BACKEND_API_URL ||
@@ -16,8 +25,41 @@ async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
+  if (isAuthMisconfigured()) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "dashboard_unconfigured",
+          message: "Dashboard proxy disabled: DASHBOARD_PASSWORD must be configured when hosted.",
+        },
+      },
+      { status: 503 }
+    );
+  }
+
+  if (isAuthRequired() && !hasValidSession(req)) {
+    return NextResponse.json(
+      { error: { code: "unauthorized", message: "Dashboard login required." } },
+      { status: 401 }
+    );
+  }
+
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json(
+      { error: { code: "csrf_rejected", message: "Cross-site request rejected." } },
+      { status: 403 }
+    );
+  }
+
   const { path } = await context.params;
   const targetPath = path.join("/");
+  if (!isAllowedProxyPath(targetPath)) {
+    return NextResponse.json(
+      { error: { code: "forbidden_path", message: `Proxy path '${targetPath}' is not allowed.` } },
+      { status: 403 }
+    );
+  }
+
   const search = req.nextUrl.search || "";
   const url = `${BACKEND_URL}/${targetPath}${search}`;
 

@@ -34,7 +34,10 @@ export default function ModelsPage() {
   };
 
   useEffect(() => {
-    fetchModels();
+    const t = setTimeout(() => {
+      void fetchModels();
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   const handleModelUpdated = (updated: Model) => {

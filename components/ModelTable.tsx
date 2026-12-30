@@ -28,8 +28,8 @@ export function ModelTable({
         ? await disableModel(model.id)
         : await enableModel(model.id);
       onModelUpdated?.(updated);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to toggle model state");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to toggle model state");
     } finally {
       setActionLoadingId(null);
     }
@@ -41,8 +41,8 @@ export function ModelTable({
     try {
       const updated = await resetModelCircuit(model.id);
       onModelUpdated?.(updated);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to reset circuit breaker");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to reset circuit breaker");
     } finally {
       setActionLoadingId(null);
     }

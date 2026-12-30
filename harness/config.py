@@ -59,8 +59,16 @@ class HarnessConfig:
     @classmethod
     def from_env(cls, workspace: Path | None = None) -> "HarnessConfig":
         ws = (workspace or Path.cwd()).resolve()
-        _load_dotenv_file(ws / ".env")
-        _load_dotenv_file(ws / "backend" / ".env")
+
+        # Load settings ONLY from the app's own config directory (never from the
+        # untrusted workspace being edited, which could hijack HARNESS_BASE_URL).
+        explicit_cfg = os.environ.get("HARNESS_CONFIG_FILE")
+        if explicit_cfg:
+            _load_dotenv_file(Path(explicit_cfg))
+        else:
+            _load_dotenv_file(Path.home() / ".config" / "model-switch" / ".env")
+            if os.environ.get("LOCALAPPDATA"):
+                _load_dotenv_file(Path(os.environ["LOCALAPPDATA"]) / "ModelSwitcher" / ".env")
 
         base_url = (
             os.environ.get("HARNESS_BASE_URL")
@@ -68,10 +76,10 @@ class HarnessConfig:
             or "http://localhost:8000/v1"
         ).rstrip("/")
 
+        # Never fall back to OPENAI_API_KEY as the router key.
         api_key = (
             os.environ.get("HARNESS_API_KEY")
             or os.environ.get("ROUTER_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
             or ""
         )
 

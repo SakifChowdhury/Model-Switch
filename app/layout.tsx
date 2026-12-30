@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "@/components/Sidebar";
+import { DashboardAuthGate } from "@/components/DashboardAuthGate";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -31,7 +32,7 @@ export default function RootLayout({
       <body className="min-h-full bg-zinc-950 text-zinc-100 flex">
         <Sidebar />
         <main className="flex-1 ml-64 min-h-screen bg-zinc-950 p-6 md:p-8 max-w-7xl">
-          {children}
+          <DashboardAuthGate>{children}</DashboardAuthGate>
         </main>
       </body>
     </html>
