@@ -22,6 +22,10 @@ from harness.guardrails import ApprovalGate, Budget
 from harness.tools import ToolRegistry
 
 
+class StreamInterruptedError(RuntimeError):
+    """Raised when an SSE stream breaks mid-response so the caller can discard and retry."""
+
+
 @dataclass
 class TurnStats:
     """Telemetry collected over a single `run_agent` invocation."""
@@ -210,7 +214,7 @@ def _call_streaming(
                     if isinstance(chunk["error"], dict)
                     else str(chunk["error"])
                 )
-                raise RuntimeError(f"Stream error: {err_msg}")
+                raise StreamInterruptedError(f"Stream error: {err_msg}")
 
             if not model and chunk.get("model"):
                 model = chunk["model"]
@@ -314,7 +318,20 @@ def run_agent(
                         f"[context] Compacted history (~{est:,} -> ~{estimate_tokens(messages):,} est. tokens)."
                     )
 
-            reply = _call_model(http_client, config, messages, tool_schemas, cb)
+            reply: _ModelReply | None = None
+            max_retries = max(0, getattr(config, "max_stream_retries", 2))
+            for retry_attempt in range(max_retries + 1):
+                try:
+                    reply = _call_model(http_client, config, messages, tool_schemas, cb)
+                    break
+                except (StreamInterruptedError, httpx.StreamError, httpx.RemoteProtocolError) as exc:
+                    if retry_attempt >= max_retries:
+                        raise
+                    cb.on_info(
+                        f"[stream] Interrupted mid-reply ({exc}); discarding partial output "
+                        f"and retrying step ({retry_attempt + 1}/{max_retries})..."
+                    )
+            assert reply is not None
             step_tokens = reply.total_tokens or estimate_tokens(messages)
             active_budget.record_step(step_tokens)
 

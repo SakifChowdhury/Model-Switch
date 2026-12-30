@@ -86,6 +86,7 @@ class ProviderRateLimitError(ProviderError):
         provider: str,
         model_id: str | None = None,
         retry_after_seconds: float | None = None,
+        scope: str = "model",
     ) -> None:
         super().__init__(
             message,
@@ -96,6 +97,7 @@ class ProviderRateLimitError(ProviderError):
             code="provider_rate_limit_error",
         )
         self.retry_after_seconds = retry_after_seconds
+        self.scope = scope  # "model" | "account"
 
 
 class ProviderTimeoutError(ProviderError):

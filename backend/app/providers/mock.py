@@ -46,12 +46,13 @@ class MockProviderAdapter(BaseProviderAdapter):
                 raise failure
             if isinstance(failure, type) and issubclass(failure, Exception):
                 raise failure(f"Simulated mock failure for model '{request.model_id}'")
-            if failure == "rate_limit":
+            if failure in ("rate_limit", "account_rate_limit"):
                 raise ProviderRateLimitError(
                     f"Simulated 429 rate limit for model '{request.model_id}'.",
                     provider="mock",
                     model_id=request.model_id,
                     retry_after_seconds=float(self._extra_config.get("retry_after_seconds", 60.0)),
+                    scope="account" if failure == "account_rate_limit" else "model",
                 )
             raise ProviderUnavailableError(
                 f"Simulated mock failure for model '{request.model_id}'.",

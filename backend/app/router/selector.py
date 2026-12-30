@@ -79,6 +79,9 @@ class ModelCandidate:
     # If set and in the future, the model is resting due to a 429 retry-after.
     rate_limited_until: datetime | None = None
 
+    # If set and in the future, the entire provider is resting (account-wide 429).
+    provider_rate_limited_until: datetime | None = None
+
     # Measured tool-calling reliability score (0.0–1.0) from benchmark suite.
     tool_call_score: float | None = None
 
@@ -92,13 +95,19 @@ class ModelCandidate:
         return datetime.now(timezone.utc) < until
 
     def is_rate_limited(self) -> bool:
-        """Return True if this model is currently resting after a 429 retry-after."""
-        if self.rate_limited_until is None:
-            return False
-        until = self.rate_limited_until
-        if until.tzinfo is None:
-            until = until.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) < until
+        """Return True if this model or its provider is currently resting after a 429."""
+        now = datetime.now(timezone.utc)
+        for dt in (self.rate_limited_until, self.provider_rate_limited_until):
+            if dt is None:
+                continue
+            until = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+            if now < until:
+                return True
+        return False
+
+    def supports_tools(self) -> bool:
+        caps = {cap.strip().lower() for cap in self.capabilities}
+        return "tools" in caps or "function_calling" in caps
 
     def effective_latency(self) -> float:
         """Latency used for sorting — unknown latency sorts after known values."""
@@ -142,16 +151,18 @@ def filter_eligible(
     requirements: dict[str, bool] | None = None,
     preferred_provider: str | None = None,
     preferred_model_id: str | None = None,
+    require_tools: bool = False,
+    strict_model: bool = False,
 ) -> list[ModelCandidate]:
     """
     Return the subset of candidates that may be tried for this request.
 
     Eliminates:
     - Disabled models.
+    - Models that do not match preferred_model_id when strict_model=True.
+    - Models that do not support tools when require_tools=True.
     - Models that do not support ALL required capabilities.
-    - Models with an open circuit breaker.
-
-    Preferred provider/model are NOT used here; they influence sorting only.
+    - Models with an open circuit breaker or active rate-limit rest window.
     """
     needed_caps = extract_required_capabilities(
         capability=capability,
@@ -162,6 +173,13 @@ def filter_eligible(
     for c in candidates:
         if not c.is_enabled:
             logger.debug("Skipping %s: disabled.", c.display_name)
+            continue
+
+        if strict_model and preferred_model_id and c.model_id != preferred_model_id:
+            continue
+
+        if require_tools and not c.supports_tools():
+            logger.debug("Skipping %s: does not support tools.", c.display_name)
             continue
 
         if needed_caps:
@@ -255,13 +273,15 @@ def select_model(
     preferred_provider: str | None = None,
     preferred_model_id: str | None = None,
     prefer_tools: bool = False,
+    require_tools: bool = False,
+    strict_model: bool = False,
 ) -> list[ModelCandidate]:
     """
     High-level selector: filter + rank in one call.
 
     Supports capability-based matching via single capability, requirements dict,
-    or required_capabilities list, as well as explicit model preferences and
-    evidence-based tool-call ranking.
+    or required_capabilities list, explicit/strict model selection, tool-support
+    enforcement, and evidence-based tool-call ranking.
     """
     eligible = filter_eligible(
         candidates,
@@ -270,6 +290,8 @@ def select_model(
         requirements=requirements,
         preferred_provider=preferred_provider,
         preferred_model_id=preferred_model_id,
+        require_tools=require_tools,
+        strict_model=strict_model,
     )
     ranked = rank_candidates(
         eligible,

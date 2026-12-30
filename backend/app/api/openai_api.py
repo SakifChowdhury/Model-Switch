@@ -21,7 +21,7 @@ import time
 import uuid
 from typing import Any, AsyncIterator
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -77,6 +77,7 @@ class OpenAIChatCompletionRequest(BaseModel):
     tools: list[dict[str, Any]] | None = None
     tool_choice: str | dict[str, Any] | None = None
     stream: bool = False
+    strict: bool = False
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(None, ge=1)
     max_completion_tokens: int | None = Field(None, ge=1)
@@ -133,21 +134,28 @@ async def list_openai_models(session: AsyncSession = Depends(db_session)) -> dic
 @router.post("/chat/completions", summary="OpenAI-compatible chat completions with tools, streaming & failover")
 async def openai_chat_completions(
     payload: OpenAIChatCompletionRequest,
+    request: Request,
     session: AsyncSession = Depends(db_session),
 ) -> Response:
     engine = ModelRouter(session=session)
     candidates = await engine._load_candidates()
 
     preferred_model = None if payload.model in ("auto", "", None) else payload.model
-    prefer_tools = bool(payload.tools)
+    is_strict = bool(
+        payload.strict
+        or request.headers.get("x-router-strict", "").strip().lower() in ("1", "true", "yes")
+    )
+    has_tools = bool(payload.tools)
     ranked = select_model(
         candidates,
         capability=None if preferred_model else "chat",
         preferred_model_id=preferred_model,
-        prefer_tools=prefer_tools,
+        prefer_tools=has_tools,
+        require_tools=has_tools,
+        strict_model=is_strict and preferred_model is not None,
     )
     if not ranked:
-        raise NoEligibleModelError(capability=preferred_model or "chat")
+        raise NoEligibleModelError(capability=preferred_model or ("tools" if has_tools else "chat"))
 
     max_attempts = min(len(ranked), engine._settings.max_fallback_attempts)
     norm_messages = _normalize_messages(payload.messages)
@@ -158,7 +166,7 @@ async def openai_chat_completions(
 
     routing_record = RoutingRequest(
         id=request_id,
-        requested_capability="tools" if prefer_tools else (preferred_model or "chat"),
+        requested_capability="tools" if has_tools else (preferred_model or "chat"),
         status=RequestStatus.FAILED,
     )
     session.add(routing_record)
@@ -206,9 +214,13 @@ async def _handle_non_streaming(
     winning_resp = None
     winning_cand = None
     attempts_made = 0
+    exhausted_providers: set[str] = set()
 
-    for attempt_number, candidate in enumerate(ranked, start=1):
-        attempts_made = attempt_number
+    for candidate in ranked:
+        if candidate.provider_name in exhausted_providers:
+            continue
+        attempts_made += 1
+        attempt_number = attempts_made
         attempt_start = time.monotonic()
         adapter: BaseProviderAdapter | None = None
         comp_req = CompletionRequest(
@@ -254,6 +266,9 @@ async def _handle_non_streaming(
                 error_code=exc.code,
                 error_message=exc.message,
             )
+            rl_scope = exc.scope if isinstance(exc, ProviderRateLimitError) else "model"
+            if isinstance(exc, ProviderRateLimitError) and rl_scope == "account":
+                exhausted_providers.add(candidate.provider_name)
             await engine._update_model_stats_failure(
                 model_db_id=candidate.id,
                 retryable=getattr(exc, "retryable", False),
@@ -261,6 +276,7 @@ async def _handle_non_streaming(
                     exc.retry_after_seconds if isinstance(exc, ProviderRateLimitError) else None
                 ),
                 is_rate_limit=isinstance(exc, ProviderRateLimitError),
+                rate_limit_scope=rl_scope,
             )
         finally:
             if adapter is not None:
@@ -343,9 +359,13 @@ async def _handle_streaming(
     first_chunk: StreamChunk | None = None
     winning_cand = None
     attempts_made = 0
+    exhausted_providers: set[str] = set()
 
-    for attempt_number, candidate in enumerate(ranked, start=1):
-        attempts_made = attempt_number
+    for candidate in ranked:
+        if candidate.provider_name in exhausted_providers:
+            continue
+        attempts_made += 1
+        attempt_number = attempts_made
         attempt_start = time.monotonic()
         adapter: BaseProviderAdapter | None = None
         comp_req = CompletionRequest(
@@ -384,6 +404,9 @@ async def _handle_streaming(
                 error_code=exc.code,
                 error_message=exc.message,
             )
+            rl_scope = exc.scope if isinstance(exc, ProviderRateLimitError) else "model"
+            if isinstance(exc, ProviderRateLimitError) and rl_scope == "account":
+                exhausted_providers.add(candidate.provider_name)
             await engine._update_model_stats_failure(
                 model_db_id=candidate.id,
                 retryable=getattr(exc, "retryable", False),
@@ -391,6 +414,7 @@ async def _handle_streaming(
                     exc.retry_after_seconds if isinstance(exc, ProviderRateLimitError) else None
                 ),
                 is_rate_limit=isinstance(exc, ProviderRateLimitError),
+                rate_limit_scope=rl_scope,
             )
             if adapter is not None:
                 try:
@@ -507,7 +531,36 @@ async def _handle_streaming(
                         rec.completion_tokens = final_usage.completion_tokens
                         rec.total_tokens = final_usage.total_tokens
         except Exception as exc:
-            # Never splice another model mid-stream — emit a clean SSE error event.
+            # Record failed attempt, update model health, mark request failed, and
+            # never splice another model mid-stream.
+            total_ms = (time.monotonic() - start) * 1000
+            try:
+                async with get_session() as err_session:
+                    err_engine = ModelRouter(session=err_session)
+                    await err_engine._record_attempt(
+                        routing_request_id=routing_request_id,
+                        model_db_id=winning_model_db_id,
+                        attempt_number=attempts_made,
+                        status=AttemptStatus.FAILED,
+                        latency_ms=total_ms,
+                        error_code=getattr(exc, "code", "stream_interrupted"),
+                        error_message=str(exc),
+                    )
+                    await err_engine._update_model_stats_failure(
+                        model_db_id=winning_model_db_id,
+                        retryable=getattr(exc, "retryable", True),
+                    )
+                    rec = (
+                        await err_session.execute(
+                            select(RoutingRequest).where(RoutingRequest.id == routing_request_id)
+                        )
+                    ).scalar_one_or_none()
+                    if rec is not None:
+                        rec.status = RequestStatus.FAILED
+                        rec.total_latency_ms = total_ms
+            except Exception as db_exc:
+                logger.warning("Failed to record mid-stream failure telemetry: %s", db_exc)
+
             err_payload = {"error": {"code": "stream_interrupted", "message": str(exc)}}
             yield f"data: {json.dumps(err_payload)}\n\n"
             yield "data: [DONE]\n\n"

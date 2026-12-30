@@ -42,6 +42,7 @@ class HarnessConfig:
     # Guardrail budgets
     max_steps_per_turn: int = 25
     max_tokens_per_turn: int = 150_000
+    max_stream_retries: int = 2
 
     # Context management
     max_tool_output_chars: int = 8_000

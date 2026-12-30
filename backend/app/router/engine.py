@@ -326,6 +326,7 @@ class ModelRouter:
                 consecutive_failures=m.consecutive_failures,
                 avg_latency_ms=m.avg_latency_ms,
                 rate_limited_until=m.rate_limited_until,
+                provider_rate_limited_until=getattr(m.provider, "rate_limited_until", None),
                 tool_call_score=m.tool_call_score,
             )
             for m in rows
@@ -410,9 +411,12 @@ class ModelRouter:
         retryable: bool,
         rate_limit_seconds: float | None = None,
         is_rate_limit: bool = False,
+        rate_limit_scope: str = "model",
     ) -> None:
-        """Increment failure counters, apply rate-limit rest window, and potentially open circuit breaker."""
-        result = await self._session.execute(select(Model).where(Model.id == model_db_id))
+        """Increment failure counters, apply model/provider rate-limit rest window, and potentially open circuit breaker."""
+        result = await self._session.execute(
+            select(Model).options(selectinload(Model.provider)).where(Model.id == model_db_id)
+        )
         model: Model | None = result.scalar_one_or_none()
         if model is None:
             return
@@ -423,7 +427,10 @@ class ModelRouter:
 
         if is_rate_limit:
             wait_s = max(1.0, float(rate_limit_seconds or 30.0))
-            model.rate_limited_until = datetime.now(timezone.utc) + timedelta(seconds=wait_s)
+            until = datetime.now(timezone.utc) + timedelta(seconds=wait_s)
+            model.rate_limited_until = until
+            if rate_limit_scope == "account" and model.provider is not None:
+                model.provider.rate_limited_until = until
 
         settings = get_settings()
 

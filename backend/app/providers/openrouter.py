@@ -10,12 +10,14 @@ names. Supports tool calling, SSE streaming, and retry-after rate limits.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 import httpx
 
 from app.core.exceptions import (
     ProviderError,
+    ProviderRateLimitError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
@@ -137,3 +139,71 @@ class OpenRouterAdapter(GroqAdapter):
                 )
             )
         return results
+
+    def _handle_http_error(self, resp: httpx.Response, model_id: str | None) -> None:
+        """
+        Parse OpenRouter 429 errors accurately:
+          - Extracts reset timestamp from `X-RateLimit-Reset` (Unix ms) in HTTP
+            headers or `error.metadata.headers`, falling back to `Retry-After`.
+          - Distinguishes account-wide OpenRouter limits (e.g. free-models-per-day /
+            limit_rpd / limit_rpm) from upstream per-model saturation.
+        """
+        if resp.status_code != 429:
+            return super()._handle_http_error(resp, model_id)
+
+        err_msg = resp.text
+        meta_headers: dict[str, Any] = {}
+        try:
+            err_json = resp.json()
+            if isinstance(err_json, dict):
+                inner = err_json.get("error")
+                if isinstance(inner, dict):
+                    err_msg = inner.get("message") or err_msg
+                    meta = inner.get("metadata")
+                    if isinstance(meta, dict) and isinstance(meta.get("headers"), dict):
+                        meta_headers = meta["headers"]
+        except Exception:
+            pass
+
+        retry_after: float | None = None
+        reset_raw = (
+            resp.headers.get("x-ratelimit-reset")
+            or meta_headers.get("X-RateLimit-Reset")
+            or meta_headers.get("x-ratelimit-reset")
+        )
+        if reset_raw is not None:
+            try:
+                reset_val = float(reset_raw)
+                # OpenRouter sends X-RateLimit-Reset in Unix milliseconds
+                if reset_val > 1e12:
+                    reset_val = reset_val / 1000.0
+                delta = reset_val - time.time()
+                if delta > 0:
+                    retry_after = delta
+            except ValueError:
+                pass
+
+        if retry_after is None:
+            ra_hdr = resp.headers.get("retry-after") or meta_headers.get("Retry-After")
+            if ra_hdr is not None:
+                try:
+                    retry_after = float(ra_hdr)
+                except ValueError:
+                    pass
+
+        msg_lower = err_msg.lower()
+        is_upstream_model_limit = "provider returned error" in msg_lower
+        is_account_limit = not is_upstream_model_limit and (
+            "free-models-per-day" in msg_lower
+            or "limit_rpd" in msg_lower
+            or "limit_rpm" in msg_lower
+            or "rate limit exceeded" in msg_lower
+        )
+
+        raise ProviderRateLimitError(
+            f"OpenRouter rate limit exceeded (429): {err_msg}",
+            provider=self.adapter_type,
+            model_id=model_id,
+            retry_after_seconds=retry_after,
+            scope="account" if is_account_limit else "model",
+        )
