@@ -84,9 +84,23 @@ npm install
 $env:BACKEND_API_URL = "http://127.0.0.1:8000"
 npm run dev
 ```
-All browser API calls route through `/api/proxy/*` on the Next.js server, keeping `ROUTER_API_KEY` and `ADMIN_API_KEY` out of the browser bundle. When hosted (e.g. Vercel), set `DASHBOARD_PASSWORD` — if unset on a hosted copy, the proxy refuses all requests (`503`).
+All browser API calls route through `/api/proxy/*` on the Next.js server, keeping `ROUTER_API_KEY` and `ADMIN_API_KEY` out of the browser bundle. When hosted (e.g. Vercel), set `DASHBOARD_PASSWORD` to at least 16 characters — otherwise a hosted copy refuses all proxy requests (`503`).
 
-### 6. Standalone Windows Executable (`.exe`)
+### 6. Host on Vercel (router + Web Harness)
+The dashboard, the Python router and the Web Harness (`/harness`) deploy together. In the Vercel project, set these environment variables, then redeploy:
+
+| Variable | Purpose |
+| :--- | :--- |
+| `ROUTER_API_KEY` | Long random value. The API will not start without it. |
+| `ADMIN_API_KEY` | A different long random value, for changing models and providers. |
+| `DASHBOARD_PASSWORD` | At least 16 characters. Protects the website. |
+| `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY` | At least one. |
+
+**How the Web Harness differs from `python -m harness`:** its agent loop and file tools run in the browser on files you add, with approval for each change. It has no shell tool, so it cannot run code or tests. Files stay in the browser, except for what the agent sends to the AI provider.
+
+**Hosting limit:** Vercel uses a temporary SQLite file, so request history, model scores and on/off choices reset regularly.
+
+### 7. Standalone Windows Executable (`.exe`)
 Prebuilt `model-switcher.exe` binaries are distributed via **GitHub Releases**, not committed to this Git repository. To build one locally from source:
 ```powershell
 .\backend\.venv\Scripts\python -m pip install pyinstaller
@@ -110,6 +124,7 @@ Prebuilt `model-switcher.exe` binaries are distributed via **GitHub Releases**, 
 
 - **Tested with mocks & real temporary SQLite files (automated):**
   - Backend unit + real-SQLite API tests (`backend/tests/`): circuit breaker cooldown, missing-key fallback, persisted total failures, SQLite capability filtering, Bearer `ROUTER_API_KEY` + `ADMIN_API_KEY`, SSRF/env-var allowlists, Vercel boot guard, OpenAI Python SDK (`/v1/models`, tools, SSE streaming), strict mode, tool gating, account-wide OpenRouter `429` + `X-RateLimit-Reset`, mid-stream failure telemetry, OpenRouter/9Router sync & vanished-model availability, and benchmark `--save-score` / `not_measured` logic.
+  - Web Harness core (`npm test`): path and secret blocking, approvals, Stop, broken-stream retry, compaction and zip download.
   - Harness unit + live local Uvicorn/SQLite/SSE failover integration tests (`harness/tests/`): coding tools, workspace confinement, secret-file blocking, sanitized shell env, exact-command shell always-allow, invalid/missing argument rejection, mid-stream discard & retry without re-running completed tools, and `run_phase` isolation.
 - **Not yet tested live (requires owner's API keys in `backend/.env`):**
   - Live OpenRouter plain + tool-call requests and live free-model benchmark runs.

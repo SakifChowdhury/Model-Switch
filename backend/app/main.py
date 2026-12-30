@@ -38,7 +38,7 @@ from app.core.exceptions import (
     ProviderError,
     RouterBaseError,
 )
-from app.database import init_db
+from app.database import ensure_db_initialized, init_db
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ async def _background_startup_sync() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     import asyncio
+    import os
 
     settings = get_settings()
     logging.basicConfig(
@@ -71,11 +72,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     logger.info("Starting %s v%s", settings.app_name, settings.app_version)
-    await init_db()
+    if os.getenv("VERCEL"):
+        await ensure_db_initialized()
+        sync_task = None
+    else:
+        await init_db()
+        sync_task = asyncio.create_task(_background_startup_sync())
     logger.info("Database initialised.")
-    sync_task = asyncio.create_task(_background_startup_sync())
     yield
-    if not sync_task.done():
+    if sync_task is not None and not sync_task.done():
         sync_task.cancel()
     logger.info("Shutting down.")
 

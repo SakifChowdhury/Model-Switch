@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
   createSessionToken,
   hasValidSession,
   isAuthMisconfigured,
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   if (isAuthMisconfigured()) {
     return NextResponse.json(
-      { error: { code: "dashboard_unconfigured", message: "DASHBOARD_PASSWORD is not configured on this hosted instance." } },
+      { error: { code: "dashboard_unconfigured", message: "DASHBOARD_PASSWORD must be set to at least 16 characters on this hosted instance." } },
       { status: 503 }
     );
   }
@@ -54,7 +55,7 @@ export async function POST(req: NextRequest) {
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 12,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   });
   return res;
 }

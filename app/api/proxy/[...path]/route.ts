@@ -15,11 +15,24 @@ import {
  * hosted or password-protected, enforces CSRF origin checks on mutations, and
  * restricts forwarding to the exact paths the dashboard needs.
  */
-const BACKEND_URL = (
-  process.env.BACKEND_API_URL ||
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://127.0.0.1:8000"
-).replace(/\/+$/, "");
+function getBackendUrl(req: NextRequest): string {
+  const configured = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
+  if (configured) return configured.replace(/\/+$/, "");
+  // On Vercel the Python router is deployed on this same domain.
+  if (process.env.VERCEL) return `https://${req.headers.get("host")}`;
+  return "http://127.0.0.1:8000";
+}
+
+// Agent steps can wait on several models in turn before the first token.
+export const maxDuration = 60;
+
+const FORWARDED_RESPONSE_HEADERS = [
+  "content-type",
+  "x-router-provider",
+  "x-router-model",
+  "x-router-fallback-occurred",
+  "x-router-attempts",
+];
 
 async function proxyRequest(
   req: NextRequest,
@@ -61,7 +74,7 @@ async function proxyRequest(
   }
 
   const search = req.nextUrl.search || "";
-  const url = `${BACKEND_URL}/${targetPath}${search}`;
+  const url = `${getBackendUrl(req)}/${targetPath}${search}`;
 
   const isMutation = !["GET", "HEAD", "OPTIONS"].includes(req.method.toUpperCase());
   const isChat = targetPath.endsWith("chat/completions") || targetPath.endsWith("router/chat");
@@ -81,6 +94,8 @@ async function proxyRequest(
   const init: RequestInit = {
     method: req.method,
     headers,
+    signal: req.signal,
+    redirect: "manual",
   };
   if (isMutation) {
     init.body = await req.arrayBuffer();
@@ -88,11 +103,13 @@ async function proxyRequest(
 
   try {
     const upstream = await fetch(url, init);
-    const body = await upstream.arrayBuffer();
-    const respHeaders = new Headers();
-    const upstreamType = upstream.headers.get("content-type");
-    if (upstreamType) respHeaders.set("content-type", upstreamType);
-    return new NextResponse(body, {
+    const respHeaders = new Headers({ "cache-control": "no-store" });
+    for (const name of FORWARDED_RESPONSE_HEADERS) {
+      const value = upstream.headers.get(name);
+      if (value) respHeaders.set(name, value);
+    }
+    // Pass the body through unbuffered so streamed model output arrives live.
+    return new NextResponse(upstream.body, {
       status: upstream.status,
       headers: respHeaders,
     });

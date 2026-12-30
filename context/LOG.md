@@ -4,6 +4,15 @@ Newest first. Before stopping any session, record what changed, test results, op
 
 ---
 
+## 2026-12-30 (Session 6 — Web Harness and Vercel deployment, by Claude)
+
+- **What changed:** Added the Web Harness (`lib/harness/core.ts`, `app/harness/page.tsx`). The dashboard proxy now finds the router on Vercel, streams replies and forwards `X-Router-*` headers. Vercel cold starts initialise once and wait up to 8s for the model sync. Login sessions expire on the server after 12 hours, and hosted copies refuse passwords under 16 characters.
+- **Test results:** Backend 89, Python harness 14, Web Harness 11 passed. Local browser run with fake providers: rate-limited model skipped, edit approved, task finished.
+- **Not done:** no live model has been called yet; the hosted database is temporary.
+- **Next step:** owner sets the Vercel environment variables, then redeploy and test live.
+
+---
+
 ## 2026-12-30 (Session 5 — 27-Item Audit, Hardening & README Accuracy Pass)
 
 - **What changed (small local commits prefixed `Antigravity: `, not pushed):**

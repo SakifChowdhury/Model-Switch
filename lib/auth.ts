@@ -2,6 +2,8 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 
 export const SESSION_COOKIE_NAME = "ms_dash_session";
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 12;
+export const MIN_HOSTED_PASSWORD_LENGTH = 16;
 
 const ALLOWED_EXACT_PATHS = new Set([
   "api/v1/health",
@@ -35,7 +37,8 @@ export function isAuthRequired(): boolean {
 }
 
 export function isAuthMisconfigured(): boolean {
-  return isHostedEnvironment() && getDashboardPassword().length === 0;
+  // The login endpoint has no lockout, so a hosted copy refuses short passwords.
+  return isHostedEnvironment() && getDashboardPassword().length < MIN_HOSTED_PASSWORD_LENGTH;
 }
 
 function getSigningSecret(): string {
@@ -63,6 +66,10 @@ export function verifySessionToken(token: string | undefined): boolean {
   const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
   if (!payload.startsWith("ms-session:")) return false;
+
+  const issuedAt = Number(payload.slice("ms-session:".length));
+  const ageMs = Date.now() - issuedAt;
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > SESSION_MAX_AGE_SECONDS * 1000) return false;
 
   const expected = crypto
     .createHmac("sha256", getSigningSecret())

@@ -77,4 +77,5 @@ Work through these phases **in order**. Tick a box `[x]` only when its verificat
 - [x] Write complete `README.md` with architecture, quick start, security, and testing notes.
 - [x] Build standalone Windows executable (`launcher.py` -> `dist/model-switcher.exe`) with PyInstaller.
 - [ ] Remove legacy `frontend/` duplicate after owner confirms comparison.
+- [x] Web Harness at `/harness`: browser-side agent loop and file tools for the Vercel deployment.
 - [ ] *(Optional hosted)* Configure persistent Postgres DB if deploying to Vercel.

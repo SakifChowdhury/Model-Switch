@@ -18,6 +18,7 @@ Workspace rules in `../GEMINI.md` (commit style, never push, never touch `agent-
 | `app/`, `components/`, `lib/`, `types/` | Next.js 16 dashboard (repo root — **edit this copy**) | Dashboard work |
 | `frontend/` | Legacy duplicate of dashboard (**do not edit**; scheduled for removal) | Only when comparing before deletion |
 | `harness/` | Lightweight Python coding agent harness (`python -m harness`) | Harness work |
+| `lib/harness/core.ts`, `app/harness/` | Web Harness: browser-side agent loop for the hosted site, no shell tool (`npm test`) | Web Harness work |
 
 ## Running Locally (Windows PowerShell)
 

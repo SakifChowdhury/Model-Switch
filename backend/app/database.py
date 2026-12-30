@@ -15,6 +15,9 @@ the process.  Call `init_db()` during application startup to create all tables.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -27,6 +30,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app.config import get_settings
 from app.models.db import Base
+
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -194,13 +199,43 @@ async def seed_default_providers_if_empty() -> None:
 
 
 _db_initialized = False
+_init_lock = asyncio.Lock()
+
+# Upper bound on how long a serverless cold start waits for live model lists.
+_SERVERLESS_SYNC_TIMEOUT_SECONDS = 8.0
+
+
+async def _sync_models_for_serverless() -> None:
+    """
+    Load live model lists before the first request on Vercel.
+
+    Background tasks can be frozen between serverless requests, and each new
+    instance starts with an empty /tmp database, so the sync must be awaited.
+    """
+    from app.services.sync import sync_all_providers
+
+    async def _run() -> None:
+        async with get_session_factory()() as session:
+            await sync_all_providers(session)
+            await session.commit()
+
+    try:
+        await asyncio.wait_for(_run(), timeout=_SERVERLESS_SYNC_TIMEOUT_SECONDS)
+    except Exception as exc:
+        logger.warning("Serverless model sync skipped (non-fatal): %s", type(exc).__name__)
 
 
 async def ensure_db_initialized() -> None:
-    """Ensure tables and seed providers are created on first access in serverless environments."""
+    """Create tables, seed providers and (on Vercel) sync models exactly once per process."""
     global _db_initialized
-    if not _db_initialized:
+    if _db_initialized:
+        return
+    async with _init_lock:
+        if _db_initialized:
+            return
         await init_db()
+        if os.environ.get("VERCEL"):
+            await _sync_models_for_serverless()
         _db_initialized = True
 
 

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   Terminal,
+  Bot,
   Cpu,
   Server,
   Activity,
@@ -18,6 +19,7 @@ import { HealthResponse } from "@/types";
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/", icon: LayoutDashboard },
   { label: "Playground", href: "/playground", icon: Terminal },
+  { label: "Harness", href: "/harness", icon: Bot },
   { label: "Models", href: "/models", icon: Cpu },
   { label: "Providers", href: "/providers", icon: Server },
   { label: "Requests", href: "/requests", icon: Activity },

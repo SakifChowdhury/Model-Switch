@@ -20,7 +20,7 @@ export function DashboardAuthGate({ children }: { children: React.ReactNode }) {
       .then((r) => r.json())
       .then((data: AuthStatus) => setStatus(data))
       .catch(() =>
-        setStatus({ authRequired: false, authenticated: true, misconfigured: false })
+        setStatus({ authRequired: true, authenticated: false, misconfigured: false })
       );
   }, []);
 
@@ -40,8 +40,8 @@ export function DashboardAuthGate({ children }: { children: React.ReactNode }) {
         setError(body?.error?.message || "Invalid password.");
         return;
       }
-      setStatus({ authRequired: true, authenticated: true, misconfigured: false });
-      setPassword("");
+      // Reload so everything outside this gate, such as the sidebar, refetches too.
+      window.location.reload();
     } catch {
       setError("Failed to contact authentication endpoint.");
     } finally {
@@ -61,10 +61,10 @@ export function DashboardAuthGate({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center p-6">
         <div className="max-w-md bg-rose-950/40 border border-rose-800 rounded-lg p-5 font-mono text-xs text-rose-200 space-y-2">
-          <div className="font-bold text-rose-300">Dashboard Disabled (Missing Password)</div>
+          <div className="font-bold text-rose-300">Dashboard Disabled (Password Not Set)</div>
           <p>
-            This hosted instance has no <code>DASHBOARD_PASSWORD</code> configured. All proxy
-            requests are refused until a server-side password is set.
+            Set <code>DASHBOARD_PASSWORD</code> to at least 16 characters on the server, then
+            redeploy. All proxy requests are refused until then.
           </p>
         </div>
       </div>
