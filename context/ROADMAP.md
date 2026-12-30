@@ -22,11 +22,11 @@ Work through these phases **in order**. Tick a box `[x]` only when its verificat
 *Goal: Make the router safe to run locally or hosted without leaking keys or quota.*
 
 - [x] Require `Authorization: Bearer <ROUTER_API_KEY>` on all endpoints except minimal `GET /api/v1/health`. Refuse to boot on Vercel without it.
-- [x] Require a separate `ADMIN_API_KEY` for provider/model mutations (`POST`/`PATCH`/`DELETE`).
+- [x] Require a separate `ADMIN_API_KEY` for provider/model mutations (`POST`/`PATCH`/`DELETE`) and `/providers/sync`.
 - [x] Restrict `api_key_env_var` to an explicit allowlist and validate `base_url` hosts (block SSRF / key capture).
 - [x] Replace default CORS `*` with explicit allowed origins (`http://localhost:3000`, `http://127.0.0.1:3000`).
-- [x] Add Next.js server-side proxy at `app/api/proxy/[...path]/route.ts` (keys stay server-side, never in browser bundle).
-- [x] **Check:** `backend/tests/test_phase2_security.py` confirms missing/wrong keys get `401`, normal router key gets `403` on mutations, disallowed env vars/URLs get `422`, and Vercel refuses boot without `ROUTER_API_KEY`.
+- [x] Route all browser dashboard calls through `/api/proxy/[...path]`, enforce `DASHBOARD_PASSWORD` login with `HttpOnly; SameSite=Strict` cookie + CSRF origin checks + strict path allowlist (refuse all proxy requests with `503` if unconfigured when hosted), and narrow `vercel.json` rewrite to `/api/v1/:path*`.
+- [x] **Check:** `backend/tests/test_phase2_security.py`, `npm run lint` (0 errors), and `npm run build` all pass.
 
 ---
 
@@ -35,40 +35,39 @@ Work through these phases **in order**. Tick a box `[x]` only when its verificat
 
 - [x] Add `POST /v1/chat/completions` and `GET /v1/models` in standard OpenAI format (`backend/app/api/openai_api.py` + `/v1/:path*` rewrite in `vercel.json`).
 - [x] Support `tools`, `tool_choice`, assistant `tool_calls`, `role: "tool"` messages, and list-style content across schemas, Groq, Gemini, OpenRouter, 9Router, and Mock adapters.
-- [x] Support SSE streaming (`stream: true`) including streamed tool-call deltas; fallback strictly before the first chunk is emitted.
-- [x] Support `model: "auto"` for routing and emit transparency headers (`X-Router-Provider`, `X-Router-Model`, `X-Router-Fallback-Occurred`, `X-Router-Attempts`).
-- [x] **Check:** Official OpenAI Python SDK passes `/v1/models`, tool-call, and streaming tests (`backend/tests/test_phase3_4_openai_and_providers.py`).
+- [x] Exclude non-tool-capable models on requests containing `tools`; tag seeded Groq/Gemini models with `"tools"`.
+- [x] Support `strict: true` / `X-Router-Strict: true` to refuse silent fallback when naming a specific model.
+- [x] Support SSE streaming (`stream: true`) with pre-first-chunk-only fallback; record failed attempt & update model health on mid-stream disconnect without splicing.
+- [x] **Check:** `backend/tests/test_phase3_4_openai_and_providers.py` and `backend/tests/test_group_c_routing.py` pass.
 
 ---
 
 ## Phase 4: Free Model Providers & Rate-Limit Awareness
 *Goal: Connect real free model pools (OpenRouter, 9Router, Groq, Gemini).*
 
-- [x] Implement `OpenRouterAdapter` with dynamic `:free` model discovery via `GET /models`.
-- [x] Respect `retry-after` headers on `429` (`models.rate_limited_until` column + selector rest window).
-- [x] Implement optional `NineRouterAdapter` with configurable `NINEROUTER_BASE_URL`.
-- [ ] **Live Key Check:** Run a live OpenRouter request once `OPENROUTER_API_KEY` is added to `backend/.env` (offline mock verification passed; no `.env` key present yet).
+- [x] Auto-register `openrouter` whenever `OPENROUTER_API_KEY` is set (including on existing DBs); add admin-only `POST /api/v1/providers/sync` + non-blocking startup sync importing only free + text-output + tools-capable models; mark vanished models `is_available=False` while preserving history, `is_enabled`, and `priority`.
+- [x] Distinguish per-model `429` (`model.rate_limited_until`) from account-wide OpenRouter `429` (`provider.rate_limited_until` via `X-RateLimit-Reset` ms).
+- [x] Opt-in `ninerouter` registration (`NINEROUTER_ENABLED=true`), load from `/v1/models`, handle unreachable gracefully, never auto-label `free`.
+- [ ] **Live Key Check:** Owner has not yet added keys to `backend/.env` — live OpenRouter plain + tool-call check remains unticked until keys are added.
 
 ---
 
 ## Phase 5: Build the Mini-Harness (`harness/`)
 *Goal: Build our lightweight, readable coding agent on top of Model Switcher (`context/HARNESS_SPEC.md`).*
 
-- [x] Build core loop (`cli.py`, `agent.py`, `config.py`) connected to OpenAI-compatible `/v1/chat/completions` with SSE streaming + failover status banner.
-- [x] Build tool registry & 5 coding tools (`list_files`, `read_file`, `write_file`, `edit_file`, `shell`) with workspace confinement.
-- [x] Build guardrails (`guardrails.py`): step/token budgets + `y/n/always` approval gates for writes & shell.
-- [x] Build context management (`context.py`): `AGENTS.md` injection, source-side output trimming, auto-compaction.
-- [x] Build clean-context phases (`phases.py`): `run_phase` subagent tool.
-- [x] **Check:** Unit tests + live Uvicorn/SQLite/SSE failover integration test (`harness/tests/test_live_router_integration.py`) — 9/9 passing.
+- [x] Core loop, 5 coding tools, guardrails, context compaction, `run_phase` subagent tool.
+- [x] Mid-stream break recovery (discard partial reply, retry up to `max_stream_retries`, never run incomplete tool calls, never re-run completed tools).
+- [x] Harness security hardening: ignore untrusted workspace `.env`, remove `OPENAI_API_KEY` fallback, strip secrets from `shell` env, block reading `.env`/key files, scope shell "always allow" to exact command, reject invalid JSON / missing required tool args.
+- [x] **Check:** `harness/tests/` — 14/14 passing.
 
 ---
 
 ## Phase 6: Measure Free Models & Evidence-Based Routing
 *Goal: Turn measured tool-call reliability into the router's core advantage.*
 
-- [x] Build repeatable tool-calling benchmark suite (`backend/scripts/benchmark_tools.py` testing right tool, structured JSON args, tool-result follow-up, and abstention).
+- [x] Repeatable tool-calling benchmark (`backend/scripts/benchmark_tools.py`): strict mode + `X-Router-Model` verification, `--save-score` via admin API (refused on `--model auto` or incomplete runs), `not_measured` on 429/network errors, pre-run quota confirmation, raw JSON saved in `benchmarks/`.
 - [x] Add `models.tool_call_score` column, expose in `ModelRead`/`ModelUpdate`, and rank by `tool_call_score` in `selector.py` when `tools` are present.
-- [ ] **Live Benchmark Run:** Run `benchmark_tools.py` against live free providers once API keys are added to `.env`, and record raw results in `benchmarks/`.
+- [ ] **Live Benchmark Run:** Remains unticked until owner adds live free API keys to `backend/.env`.
 
 ---
 

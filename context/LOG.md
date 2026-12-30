@@ -4,6 +4,24 @@ Newest first. Before stopping any session, record what changed, test results, op
 
 ---
 
+## 2026-12-30 (Session 5 — 27-Item Audit, Hardening & README Accuracy Pass)
+
+- **What changed (small local commits prefixed `Antigravity: `, not pushed):**
+  - `31d8c04` Group A: Added `openai>=1.50.0` to `backend/requirements.txt` and missing env vars to `backend/.env.example`.
+  - `1083a1c` Group B: Auto-register OpenRouter when `OPENROUTER_API_KEY` exists (even on existing DBs), opt-in 9Router (`NINEROUTER_ENABLED=true`, never auto-labeled `free`), admin `POST /api/v1/providers/sync` + non-blocking startup sync filtering free+text+tools, `models.is_available` preserving history/priority/is_enabled.
+  - `ce01c98` Group C: Enforce tool-capable-only routing on `tools` requests, add `strict: true` / `X-Router-Strict: true`, parse OpenRouter account-wide 429 (`X-RateLimit-Reset` ms) to rest all OpenRouter models, record mid-stream failures in DB, and recover cleanly in `harness/agent.py` without re-running completed tools.
+  - `c3c4e1a` Group D: Upgraded `benchmark_tools.py` with strict mode + `X-Router-Model` check, `--save-score` (refused on `--model auto` or incomplete runs), `not_measured` on 429/network errors, `benchmarks/` raw JSON output, and pre-run confirmation.
+  - `1b05983` Group E: Routed all browser calls through `/api/proxy`, added `DASHBOARD_PASSWORD` login with `HttpOnly; SameSite=Strict` cookie + CSRF origin checks + proxy path allowlist (`503` when hosted without password), narrowed `vercel.json` rewrite to `/api/v1/:path*`, removed `ignoreBuildErrors`, fixed all ESLint errors, and hardened `harness/` (ignore workspace `.env`, remove `OPENAI_API_KEY` fallback, strip shell secrets, block `.env`/key files, exact-command shell always-allow, validate tool args).
+  - `988ea6a` Group F: Aligned `README.md` with actual code, clarified mock vs. live testing, added clone/release notes and real media/benchmark placeholders.
+- **Test results:**
+  - Backend: **86 passed** (verified in fresh venv).
+  - Harness: **14 passed** (verified in fresh venv).
+  - Dashboard: `npm run lint` (0 errors) and `npm run build` (TypeScript + Turbopack) passed.
+  - Standalone `.exe`: Rebuilt and verified responding from a clean temporary folder outside the repo.
+- **Live check status:** No `backend/.env` keys present yet; owner asked to add keys directly to `backend/.env` (never in chat) for the live OpenRouter plain + tool-call check.
+
+---
+
 ## 2026-12-30 (Session 4 — Phases 1–7 Executed + Windows `.exe` Built)
 
 - **What changed:**
