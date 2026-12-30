@@ -1,54 +1,69 @@
-# Model Switcher + Mini-Harness
+# model-switch
 
-A local-first **OpenAI-compatible AI Model Router** paired with a **lightweight coding agent harness** designed to keep coding tasks running on free models — even when a model hits rate limits, times out, or fails mid-task.
-
----
-
-## Why This Exists
-
-Tools like OpenRouter and 9Router already provide basic model routing. Model Switcher adds:
-1. **OpenAI-compatible failover for coding agents**: `/v1/chat/completions` (with `tools`, `tool_choice`, `tool_calls`, `role: "tool"`, and SSE `stream: true`) plus `/v1/models`.
-2. **Pre-first-chunk streaming failover + rate-limit rest windows**: Respects `429 Retry-After` per model, opens a SQLite-safe circuit breaker after consecutive failures, and never splices two models' streamed outputs together.
-3. **Measured tool-call routing**: Includes a repeatable tool-calling benchmark (`backend/scripts/benchmark_tools.py`) whose `tool_call_score` feeds directly into candidate ranking when `tools` are present.
-4. **Built-in Mini-Harness (`harness/`)**: A clean, readable ~7-file coding agent (Tools + Guardrails + Context Compaction + Clean-Context `run_phase` subagents) that displays live failover banners (`X-Router-*` headers) and loads any repo's `AGENTS.md` map.
-5. **Standalone Windows `.exe`**: Packaged with PyInstaller (`dist/model-switcher.exe`) so you can start the local router + Mini-Harness without installing Python.
+A local-first **OpenAI-compatible AI Model Router** paired with a **lightweight coding agent harness** designed to keep coding tasks running on free models — even when a model hits rate limits, vanishes from a free pool, or drops mid-stream.
 
 ---
 
-## Architecture
+## Screenshots & Demo
+
+> **TODO — Real Dashboard Screenshot:**
+> `<!-- Add a real screenshot of the running dashboard here once captured -->`
+
+> **TODO — Live Mid-Task Failover Demo GIF:**
+> `<!-- Add a real recording of python -m harness completing a task across a model failover here -->`
+
+---
+
+## What It Actually Does
+
+1. **OpenAI-compatible router (`/v1/chat/completions`, `/v1/models`)**:
+   - Supports `model: "auto"` (automatic selection) or naming a specific model.
+   - Naming a model falls back to another healthy model by default; pass `"strict": true` in the JSON body or header `X-Router-Strict: true` to return an error (`503`) instead of falling back.
+   - Requests containing `tools` are routed **only** to models marked as supporting tools (`"tools"` or `"function_calling"` in `capabilities`).
+   - Supports SSE streaming (`stream: true`) with streamed `tool_calls`. Failover happens **only before the first chunk** is sent; if a stream breaks mid-response, the router records the failed attempt, updates model health, emits a `stream_interrupted` SSE error event, and never splices two models' output.
+   - Emits `X-Router-Provider`, `X-Router-Model`, `X-Router-Fallback-Occurred`, and `X-Router-Attempts` headers.
+2. **Free-model providers & live sync**:
+   - **Groq** (`llama-3.1-8b-instant`) and **Google Gemini** (`gemini-2.5-flash`) are seeded on startup with `"tools"` capability.
+   - **OpenRouter**: automatically registered whenever `OPENROUTER_API_KEY` is set (including on existing databases). Non-blocking startup sync and admin-only `POST /api/v1/providers/sync` import only models that are **free**, **output text**, and **support `tools`**. Models that disappear from the live list are marked `is_available = false` while keeping their history, `is_enabled`, and `priority`.
+   - **9Router (optional)**: registered only when `NINEROUTER_ENABLED=true`. Loads models from `NINEROUTER_BASE_URL/models` (default `http://127.0.0.1:20128/v1`), never crashes when 9Router is offline, and never auto-labels 9Router models as `free`.
+   - **Rate limits**: a single-model `429` rests that model until `retry-after`; an account-wide OpenRouter `429` (`X-RateLimit-Reset`) rests all OpenRouter models until reset and moves traffic to another provider.
+3. **Lightweight Coding Harness (`harness/`)**:
+   - Outer REPL + inner streaming tool loop (`list_files`, `read_file`, `write_file`, `edit_file`, `shell`) + step/token budgets + `y/n` approval gates (with `"always"` on `shell` scoped strictly to that exact command) + `AGENTS.md` progressive disclosure + output trimming + compaction + `run_phase` clean-context subagent tool.
+   - Survives mid-stream breaks: discards partial replies, never executes tools from an incomplete reply, never re-runs already-completed tools, and retries the step up to `max_stream_retries`.
+   - Security defaults: never reads `.env` from the workspace being edited, never falls back to `OPENAI_API_KEY`, strips secret env vars from child `shell` processes, blocks file tools from reading `.env` and common key files by default, and rejects invalid JSON / missing required tool arguments before running tools.
+4. **Repeatable Tool-Calling Benchmark (`backend/scripts/benchmark_tools.py`)**:
+   - Tests a named model in strict mode, verifies `X-Router-Model`, treats `429`/network errors as `not_measured` (never a wrong answer), asks confirmation before spending quota, saves raw results to `benchmarks/`, and optionally saves complete scores to the router with `--save-score` (refused with `--model auto` or incomplete runs).
+
+---
+
+## Repo Layout
 
 ```text
-model-switcher/
+model-switch/
 ├── AGENTS.md                  # Shared project map (progressive disclosure)
 ├── CLAUDE.md                  # Pointer to AGENTS.md
-├── context/                   # Focused planning, architecture, spec & log docs
+├── context/                   # Vision, architecture, harness spec, roadmap, known issues, log
 ├── backend/                   # FastAPI + async SQLAlchemy + SQLite router
-│   ├── app/api/openai_api.py  # OpenAI-compatible /v1/chat/completions & /v1/models
-│   ├── app/providers/         # Groq, Google Gemini, OpenRouter (:free), 9Router, Mock
-│   ├── app/router/            # Selector (tool score + health + latency) & Fallback Engine
-│   └── scripts/benchmark_tools.py
 ├── harness/                   # Lightweight Python coding harness (`python -m harness`)
-├── app/, components/, lib/    # Next.js 16 observability dashboard + server auth proxy
-└── launcher.py                # Unified entry point for `dist/model-switcher.exe`
+├── app/, components/, lib/    # Next.js 16 observability dashboard (edit this copy)
+├── frontend/                  # Legacy duplicate of the dashboard (do not edit)
+└── launcher.py                # Entry point for building the standalone Windows .exe
 ```
 
 ---
 
-## Quick Start
+## Setup & Running Locally (Windows PowerShell)
 
-### Option A: Standalone Windows Executable
-1. Copy `backend/.env.example` to `.env` next to `model-switcher.exe` and add your free provider keys (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`).
-2. Run:
-   ```powershell
-   .\dist\model-switcher.exe            # Starts local router + Mini-Harness CLI
-   .\dist\model-switcher.exe serve      # Starts only the router API (http://127.0.0.1:8000)
-   .\dist\model-switcher.exe harness    # Runs only the Mini-Harness CLI
-   .\dist\model-switcher.exe benchmark  # Runs the tool-calling benchmark
-   ```
+### 1. Clone the repository
+```powershell
+git clone https://github.com/SakifChowdhury/model-switch.git
+cd model-switch
+```
 
-### Option B: From Source (Windows PowerShell)
+### 2. Configure environment variables
+Copy `backend/.env.example` to `backend/.env` and add your own free API keys (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`) plus `ROUTER_API_KEY` and `ADMIN_API_KEY`. Never commit `.env`.
 
-**Backend:**
+### 3. Run the Backend
 ```powershell
 cd backend
 python -m venv .venv
@@ -57,31 +72,44 @@ python -m venv .venv
 .\.venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
 ```
 
-**Mini-Harness:**
+### 4. Run the Coding Harness
+Configure the harness in your user config file (`~/.config/model-switch/.env` or `%LOCALAPPDATA%\ModelSwitcher\.env` — it intentionally ignores `.env` inside the project you are editing):
 ```powershell
 .\backend\.venv\Scripts\python -m harness --base-url http://127.0.0.1:8000/v1 --model auto
 ```
 
-**Dashboard:**
+### 5. Run the Dashboard
 ```powershell
 npm install
-$env:NEXT_PUBLIC_API_BASE_URL = "http://localhost:8000"
+$env:BACKEND_API_URL = "http://127.0.0.1:8000"
 npm run dev
+```
+All browser API calls route through `/api/proxy/*` on the Next.js server, keeping `ROUTER_API_KEY` and `ADMIN_API_KEY` out of the browser bundle. When hosted (e.g. Vercel), set `DASHBOARD_PASSWORD` — if unset on a hosted copy, the proxy refuses all requests (`503`).
+
+### 6. Standalone Windows Executable (`.exe`)
+Prebuilt `model-switcher.exe` binaries are distributed via **GitHub Releases**, not committed to this Git repository. To build one locally from source:
+```powershell
+.\backend\.venv\Scripts\python -m pip install pyinstaller
+.\backend\.venv\Scripts\python -m PyInstaller --noconfirm --clean --onefile --name model-switcher --paths . --paths backend --hidden-import aiosqlite --hidden-import sqlite3 --hidden-import uvicorn.logging --hidden-import uvicorn.loops --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols --hidden-import uvicorn.protocols.http --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan --hidden-import uvicorn.lifespan.on --collect-submodules app --collect-submodules harness launcher.py
 ```
 
 ---
 
-## Security
+## Live Benchmark Results
 
-- Set `ROUTER_API_KEY` (for `/v1/*` and read endpoints) and a separate `ADMIN_API_KEY` (for provider/model mutations) in `.env`.
-- On Vercel, the backend refuses to boot if `ROUTER_API_KEY` is unset.
-- `api_key_env_var` and `base_url` are validated against strict allowlists to prevent secret exfiltration and SSRF.
-- The Next.js dashboard includes a server-side proxy at `/api/proxy/[...path]` so keys never enter the browser bundle.
+> **TODO — Real Measured Tool-Calling Benchmark Table:**
+> Run `python backend/scripts/benchmark_tools.py --model <exact-model-id> --save-score` with live API keys in `backend/.env` and paste the measured results from `benchmarks/` here.
+>
+> | Model | Provider | Date (UTC) | Passed / Total | Not Measured | Score |
+> | :--- | :--- | :--- | :--- | :--- | :--- |
+> | *(not yet measured live)* | — | — | — | — | — |
 
 ---
 
-## Testing & Limitations
+## Testing Status (Honest Breakdown)
 
-- **Backend tests:** `cd backend; .\.venv\Scripts\python -m pytest -q` (74 tests covering real SQLite circuit breaker, auth, SSRF guards, OpenAI Python SDK streaming/tools, rate-limit rest windows, and OpenRouter `:free` discovery).
-- **Harness & live integration tests:** `.\backend\.venv\Scripts\python -m pytest harness/tests/ -v` (9 tests including a live Uvicorn + SQLite + SSE failover test).
-- **Live provider benchmarks:** Run `backend/scripts/benchmark_tools.py` with your own free API keys in `.env` to record real per-model `tool_call_score` results.
+- **Tested with mocks & real temporary SQLite files (automated):**
+  - Backend unit + real-SQLite API tests (`backend/tests/`): circuit breaker cooldown, missing-key fallback, persisted total failures, SQLite capability filtering, Bearer `ROUTER_API_KEY` + `ADMIN_API_KEY`, SSRF/env-var allowlists, Vercel boot guard, OpenAI Python SDK (`/v1/models`, tools, SSE streaming), strict mode, tool gating, account-wide OpenRouter `429` + `X-RateLimit-Reset`, mid-stream failure telemetry, OpenRouter/9Router sync & vanished-model availability, and benchmark `--save-score` / `not_measured` logic.
+  - Harness unit + live local Uvicorn/SQLite/SSE failover integration tests (`harness/tests/`): coding tools, workspace confinement, secret-file blocking, sanitized shell env, exact-command shell always-allow, invalid/missing argument rejection, mid-stream discard & retry without re-running completed tools, and `run_phase` isolation.
+- **Not yet tested live (requires owner's API keys in `backend/.env`):**
+  - Live OpenRouter plain + tool-call requests and live free-model benchmark runs.
