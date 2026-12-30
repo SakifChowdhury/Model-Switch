@@ -14,13 +14,21 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import health, models, providers, requests_api, router_api
+# Load local .env files into os.environ (without overwriting existing env vars)
+# so BaseProviderAdapter._get_api_key() can find provider keys under uvicorn.
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(_BACKEND_DIR / ".env", override=False)
+load_dotenv(_BACKEND_DIR.parent / ".env", override=False)
+
+from app.api import health, models, openai_api, providers, requests_api, router_api
 import app.providers  # noqa: F401 - Register provider adapters
 from app.config import get_settings
 from app.core.exceptions import (
@@ -58,7 +66,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def create_app() -> FastAPI:
+    import os
+
     settings = get_settings()
+
+    if os.getenv("VERCEL") and not os.getenv("ROUTER_API_KEY"):
+        raise RuntimeError(
+            "ROUTER_API_KEY must be set in environment variables when running on Vercel."
+        )
 
     app = FastAPI(
         title=settings.app_name,
@@ -88,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(router_api.router, prefix="/api/v1")
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(requests_api.router, prefix="/api/v1")
+    app.include_router(openai_api.router)
 
 
     # ── Global exception handlers ─────────────────────────────────────────

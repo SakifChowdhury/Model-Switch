@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.exceptions import ProviderUnavailableError
+from app.core.exceptions import ProviderRateLimitError, ProviderUnavailableError
 from app.providers.base import (
     AdapterRegistry,
     BaseProviderAdapter,
@@ -46,6 +46,13 @@ class MockProviderAdapter(BaseProviderAdapter):
                 raise failure
             if isinstance(failure, type) and issubclass(failure, Exception):
                 raise failure(f"Simulated mock failure for model '{request.model_id}'")
+            if failure == "rate_limit":
+                raise ProviderRateLimitError(
+                    f"Simulated 429 rate limit for model '{request.model_id}'.",
+                    provider="mock",
+                    model_id=request.model_id,
+                    retry_after_seconds=float(self._extra_config.get("retry_after_seconds", 60.0)),
+                )
             raise ProviderUnavailableError(
                 f"Simulated mock failure for model '{request.model_id}'.",
                 provider="mock",
@@ -55,16 +62,23 @@ class MockProviderAdapter(BaseProviderAdapter):
         text = self._extra_config.get(
             "response_text", f"Mock completion from model '{request.model_id}'."
         )
+        tool_calls = self._extra_config.get("tool_calls")
+        if tool_calls and any(m.role == "tool" for m in request.messages):
+            # If a tool result was already returned, finish with text instead of looping.
+            tool_calls = None
+        if tool_calls:
+            text = ""
+
         latency = float(self._extra_config.get("latency_ms", 10.0))
 
-        prompt_len = sum(len(m.content.split()) for m in request.messages)
+        prompt_len = sum(len(m.text_content().split()) for m in request.messages)
         completion_len = len(text.split())
 
         return CompletionResponse(
             content=text,
             model_id=request.model_id,
             provider="mock",
-            finish_reason="stop",
+            finish_reason="tool_calls" if tool_calls else "stop",
             usage=TokenUsage(
                 prompt_tokens=prompt_len,
                 completion_tokens=completion_len,
@@ -73,6 +87,7 @@ class MockProviderAdapter(BaseProviderAdapter):
             latency_ms=latency,
             raw={"mock": True},
             success=True,
+            tool_calls=tool_calls,
         )
 
     async def health_check(self, model_id: str) -> HealthCheckResult:

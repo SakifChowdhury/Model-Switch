@@ -29,14 +29,17 @@ from sqlalchemy.orm import selectinload
 from app.config import get_settings
 from app.core.exceptions import (
     AllModelsFailedError,
+    ConfigurationError,
     NoEligibleModelError,
     ProviderError,
+    ProviderRateLimitError,
 )
 from app.models.db import (
     AttemptStatus,
     Model,
     ModelHealthStatus,
     Provider,
+    ProviderStatus,
     RequestAttempt,
     RequestStatus,
     RoutingRequest,
@@ -138,7 +141,6 @@ class ModelRouter:
         winning_candidate = None
 
         for attempt_number, candidate in enumerate(ranked[:max_attempts], start=1):
-            provider_adapter = await self._get_adapter(candidate)
             comp_request = _build_completion_request(request, candidate.model_id)
 
             logger.info(
@@ -154,8 +156,10 @@ class ModelRouter:
             error_code: str | None = None
             error_message: str | None = None
             attempt_status = AttemptStatus.FAILED
+            provider_adapter: BaseProviderAdapter | None = None
 
             try:
+                provider_adapter = await self._get_adapter(candidate)
                 response = await provider_adapter.complete(comp_request)
                 attempt_latency = (time.monotonic() - attempt_start) * 1000
                 attempt_status = AttemptStatus.SUCCESS
@@ -193,10 +197,11 @@ class ModelRouter:
                 winning_candidate = candidate
                 break
 
-            except ProviderError as exc:
+            except (ProviderError, ConfigurationError) as exc:
                 attempt_latency = (time.monotonic() - attempt_start) * 1000
                 error_code = exc.code
                 error_message = exc.message
+                retryable = getattr(exc, "retryable", False)
                 logger.warning(
                     "[%s] Attempt %d failed (%s): %s",
                     request_id,
@@ -216,10 +221,17 @@ class ModelRouter:
                     error_message=error_message,
                 )
 
-                # Update model stats (failure path) + maybe open circuit.
+                # Update model stats (failure path) + maybe open circuit / rate-limit rest.
+                retry_after = (
+                    exc.retry_after_seconds
+                    if isinstance(exc, ProviderRateLimitError)
+                    else None
+                )
                 await self._update_model_stats_failure(
                     model_db_id=candidate.id,
-                    retryable=exc.retryable,
+                    retryable=retryable,
+                    rate_limit_seconds=retry_after if isinstance(exc, ProviderRateLimitError) else None,
+                    is_rate_limit=isinstance(exc, ProviderRateLimitError),
                 )
 
                 fallback_chain.append(FallbackStep(
@@ -231,11 +243,20 @@ class ModelRouter:
                     error_code=error_code,
                     error_message=error_message,
                 ))
+            finally:
+                if provider_adapter is not None:
+                    try:
+                        await provider_adapter.close()
+                    except Exception:
+                        pass
 
         # 5. Finalise the routing record.
         if winning_response is None:
             routing_record.status = RequestStatus.FAILED
             await self._session.flush()
+            # Commit failure telemetry & circuit-breaker updates before raising so
+            # the request-scoped session dependency does not roll them back.
+            await self._session.commit()
             raise AllModelsFailedError(
                 attempted=[f"{c.provider_name}/{c.model_id}" for c in ranked[:max_attempts]]
             )
@@ -277,11 +298,15 @@ class ModelRouter:
     # ── Private helpers ───────────────────────────────────────────────────
 
     async def _load_candidates(self) -> list[ModelCandidate]:
-        """Load all models with their provider names from the database."""
+        """Load all enabled models belonging to active providers from the database."""
         stmt = (
             select(Model)
+            .join(Model.provider)
             .options(selectinload(Model.provider))
-            .where(Model.is_enabled.is_(True))
+            .where(
+                Model.is_enabled.is_(True),
+                Provider.status == ProviderStatus.ACTIVE,
+            )
         )
         result = await self._session.execute(stmt)
         rows: list[Model] = list(result.scalars().all())
@@ -299,6 +324,8 @@ class ModelRouter:
                 circuit_open_until=m.circuit_open_until,
                 consecutive_failures=m.consecutive_failures,
                 avg_latency_ms=m.avg_latency_ms,
+                rate_limited_until=m.rate_limited_until,
+                tool_call_score=m.tool_call_score,
             )
             for m in rows
         ]
@@ -376,9 +403,14 @@ class ModelRouter:
         await self._session.flush()
 
     async def _update_model_stats_failure(
-        self, *, model_db_id: str, retryable: bool
+        self,
+        *,
+        model_db_id: str,
+        retryable: bool,
+        rate_limit_seconds: float | None = None,
+        is_rate_limit: bool = False,
     ) -> None:
-        """Increment failure counters and potentially open the circuit breaker."""
+        """Increment failure counters, apply rate-limit rest window, and potentially open circuit breaker."""
         result = await self._session.execute(select(Model).where(Model.id == model_db_id))
         model: Model | None = result.scalar_one_or_none()
         if model is None:
@@ -387,6 +419,10 @@ class ModelRouter:
         model.total_requests += 1
         model.failed_requests += 1
         model.consecutive_failures += 1
+
+        if is_rate_limit:
+            wait_s = max(1.0, float(rate_limit_seconds or 30.0))
+            model.rate_limited_until = datetime.now(timezone.utc) + timedelta(seconds=wait_s)
 
         settings = get_settings()
 

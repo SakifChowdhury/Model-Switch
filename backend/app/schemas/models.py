@@ -96,6 +96,7 @@ class ModelUpdate(_Base):
     context_window: int | None = None
     priority: int | None = Field(None, ge=1)
     is_enabled: bool | None = None
+    tool_call_score: float | None = Field(None, ge=0.0, le=1.0)
 
 
 class ModelStats(_Base):
@@ -108,6 +109,8 @@ class ModelStats(_Base):
     consecutive_failures: int
     health_status: str
     circuit_open_until: datetime | None
+    rate_limited_until: datetime | None = None
+    tool_call_score: float | None = None
 
 
 class ModelRead(_Base):
@@ -144,6 +147,8 @@ class ModelRead(_Base):
                 consecutive_failures=m.consecutive_failures,
                 health_status=m.health_status,
                 circuit_open_until=m.circuit_open_until,
+                rate_limited_until=getattr(m, "rate_limited_until", None),
+                tool_call_score=getattr(m, "tool_call_score", None),
             ),
             created_at=m.created_at,
             updated_at=m.updated_at,

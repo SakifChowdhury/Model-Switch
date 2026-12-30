@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.security import require_router_auth
 from app.database import db_session
 from app.models.db import (
     Model,
@@ -74,6 +75,7 @@ async def health_check(session: AsyncSession = Depends(db_session)) -> HealthRes
     "/stats",
     response_model=DashboardStats,
     summary="Aggregated statistics for the dashboard",
+    dependencies=[Depends(require_router_auth)],
 )
 async def dashboard_stats(
     session: AsyncSession = Depends(db_session),
@@ -84,7 +86,7 @@ async def dashboard_stats(
 
     success_result = await session.execute(
         select(func.count(RoutingRequest.id)).where(
-            RoutingRequest.status == RequestStatus.SUCCESS
+            RoutingRequest.status.in_([RequestStatus.SUCCESS, RequestStatus.FALLBACK])
         )
     )
     successful_requests = success_result.scalar() or 0

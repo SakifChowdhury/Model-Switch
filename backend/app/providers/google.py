@@ -103,24 +103,75 @@ class GoogleAdapter(BaseProviderAdapter):
             "x-goog-api-key": api_key,
         }
 
-        # Build Gemini payload
+        # Build Gemini payload (including OpenAI tool_calls / tool responses)
         contents: list[dict[str, Any]] = []
-        system_instruction: dict[str, Any] | None = None
+        system_parts: list[str] = []
 
         for msg in request.messages:
             if msg.role == "system":
-                system_instruction = {"parts": [{"text": msg.content}]}
-            else:
-                # Gemini role mapping: "assistant" -> "model"
-                gemini_role = "model" if msg.role == "assistant" else "user"
+                txt = msg.text_content()
+                if txt:
+                    system_parts.append(txt)
+            elif msg.role == "tool":
+                try:
+                    parsed_resp = json.loads(msg.text_content())
+                    if not isinstance(parsed_resp, dict):
+                        parsed_resp = {"result": parsed_resp}
+                except Exception:
+                    parsed_resp = {"result": msg.text_content()}
                 contents.append({
-                    "role": gemini_role,
-                    "parts": [{"text": msg.content}],
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": msg.name or "tool",
+                            "response": parsed_resp,
+                        }
+                    }],
+                })
+            elif msg.role == "assistant":
+                parts_list: list[dict[str, Any]] = []
+                txt = msg.text_content()
+                if txt:
+                    parts_list.append({"text": txt})
+                for tc in msg.tool_calls or []:
+                    fn = tc.get("function") or {}
+                    raw_args = fn.get("arguments", "{}")
+                    try:
+                        args_obj = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                    except json.JSONDecodeError:
+                        args_obj = {}
+                    parts_list.append({
+                        "functionCall": {
+                            "name": fn.get("name", ""),
+                            "args": args_obj,
+                        }
+                    })
+                if parts_list:
+                    contents.append({"role": "model", "parts": parts_list})
+            else:
+                contents.append({
+                    "role": "user",
+                    "parts": [{"text": msg.text_content()}],
                 })
 
         payload: dict[str, Any] = {"contents": contents}
-        if system_instruction:
-            payload["systemInstruction"] = system_instruction
+        if system_parts:
+            payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+
+        if request.tools:
+            declarations: list[dict[str, Any]] = []
+            for t in request.tools:
+                fn = t.get("function") if isinstance(t, dict) else None
+                if isinstance(fn, dict) and fn.get("name"):
+                    decl: dict[str, Any] = {
+                        "name": fn["name"],
+                        "description": fn.get("description", ""),
+                    }
+                    if fn.get("parameters"):
+                        decl["parameters"] = fn["parameters"]
+                    declarations.append(decl)
+            if declarations:
+                payload["tools"] = [{"functionDeclarations": declarations}]
 
         generation_config: dict[str, Any] = {}
         if request.temperature is not None:
@@ -207,13 +258,27 @@ class GoogleAdapter(BaseProviderAdapter):
 
         content_obj = first_candidate.get("content") or {}
         parts = content_obj.get("parts") or []
-        generated_text = ""
-        if parts and isinstance(parts, list) and len(parts) > 0:
-            first_part = parts[0]
-            if isinstance(first_part, dict):
-                generated_text = first_part.get("text", "")
+        text_chunks: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        if isinstance(parts, list):
+            for idx, part in enumerate(parts):
+                if not isinstance(part, dict):
+                    continue
+                if isinstance(part.get("text"), str):
+                    text_chunks.append(part["text"])
+                fc = part.get("functionCall")
+                if isinstance(fc, dict) and fc.get("name"):
+                    tool_calls.append({
+                        "id": f"call_gemini_{idx}",
+                        "type": "function",
+                        "function": {
+                            "name": fc["name"],
+                            "arguments": json.dumps(fc.get("args") or {}),
+                        },
+                    })
+        generated_text = "".join(text_chunks)
 
-        finish_reason = first_candidate.get("finishReason")
+        finish_reason = "tool_calls" if tool_calls else first_candidate.get("finishReason")
 
         # Parse token usage from usageMetadata
         usage_metadata = data.get("usageMetadata") or {}
@@ -233,6 +298,7 @@ class GoogleAdapter(BaseProviderAdapter):
             raw=data,
             success=True,
             error=None,
+            tool_calls=tool_calls or None,
         )
 
     # ── Health check ──────────────────────────────────────────────────────
@@ -350,17 +416,29 @@ class GoogleAdapter(BaseProviderAdapter):
 
         status_code = resp.status_code
 
-        if status_code in (401, 403) or "INVALID_ARGUMENT" in status_str or "API key not valid" in err_msg:
+        if (
+            status_code in (401, 403)
+            or "API key not valid" in err_msg
+            or "API_KEY_INVALID" in err_msg
+        ):
             raise ProviderAuthError(
                 f"Google Gemini authentication failed ({status_code}): {err_msg}",
                 provider=self.adapter_type,
                 model_id=model_id,
             )
         elif status_code == 429 or status_str == "RESOURCE_EXHAUSTED":
+            retry_after_hdr = resp.headers.get("retry-after")
+            retry_after: float | None = None
+            if retry_after_hdr:
+                try:
+                    retry_after = float(retry_after_hdr)
+                except ValueError:
+                    pass
             raise ProviderRateLimitError(
                 f"Google Gemini rate limit exceeded (429): {err_msg}",
                 provider=self.adapter_type,
                 model_id=model_id,
+                retry_after_seconds=retry_after,
             )
         elif status_code == 404 or status_str == "NOT_FOUND":
             raise ModelNotFoundError(

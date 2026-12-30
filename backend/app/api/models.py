@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.security import require_admin_auth, require_router_auth
 from app.database import db_session
 from app.models.db import Model, Provider
 from app.schemas.models import ModelCreate, ModelRead, ModelUpdate
@@ -18,8 +19,8 @@ from app.schemas.models import ModelCreate, ModelRead, ModelUpdate
 router = APIRouter(prefix="/models", tags=["models"])
 
 
-@router.get("", response_model=list[ModelRead], summary="List all registered models")
-@router.get("/", response_model=list[ModelRead], include_in_schema=False)
+@router.get("", response_model=list[ModelRead], summary="List all registered models", dependencies=[Depends(require_router_auth)])
+@router.get("/", response_model=list[ModelRead], include_in_schema=False, dependencies=[Depends(require_router_auth)])
 async def list_models(
     provider_id: str | None = None,
     capability: str | None = None,
@@ -31,21 +32,34 @@ async def list_models(
     )
     if provider_id:
         stmt = stmt.where(Model.provider_id == provider_id)
-    if capability:
-        # JSON contains check — works for both SQLite and PostgreSQL.
-        stmt = stmt.where(Model.capabilities.contains([capability]))
     if enabled_only:
         stmt = stmt.where(Model.is_enabled.is_(True))
 
     result = await session.execute(stmt)
-    return [ModelRead.from_orm_model(m) for m in result.scalars().all()]
+    models = list(result.scalars().all())
+    if capability:
+        cap_norm = capability.strip().lower()
+        models = [
+            m
+            for m in models
+            if any(str(c).strip().lower() == cap_norm for c in (m.capabilities or []))
+        ]
+    return [ModelRead.from_orm_model(m) for m in models]
 
 
+@router.post(
+    "",
+    response_model=ModelRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new model",
+    dependencies=[Depends(require_admin_auth)],
+)
 @router.post(
     "/",
     response_model=ModelRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Register a new model",
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
 )
 async def create_model(
     payload: ModelCreate,
@@ -81,7 +95,7 @@ async def create_model(
     return ModelRead.from_orm_model(model)
 
 
-@router.get("/{model_db_id}", response_model=ModelRead, summary="Get a model by its DB ID")
+@router.get("/{model_db_id}", response_model=ModelRead, summary="Get a model by its DB ID", dependencies=[Depends(require_router_auth)])
 async def get_model(
     model_db_id: str, session: AsyncSession = Depends(db_session)
 ) -> ModelRead:
@@ -89,7 +103,7 @@ async def get_model(
     return ModelRead.from_orm_model(model)
 
 
-@router.patch("/{model_db_id}", response_model=ModelRead, summary="Update model metadata")
+@router.patch("/{model_db_id}", response_model=ModelRead, summary="Update model metadata", dependencies=[Depends(require_admin_auth)])
 async def update_model(
     model_db_id: str,
     payload: ModelUpdate,
@@ -107,6 +121,7 @@ async def update_model(
     "/{model_db_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a model",
+    dependencies=[Depends(require_admin_auth)],
 )
 async def delete_model(
     model_db_id: str, session: AsyncSession = Depends(db_session)
@@ -120,6 +135,7 @@ async def delete_model(
     "/{model_db_id}/enable",
     response_model=ModelRead,
     summary="Enable a model for routing",
+    dependencies=[Depends(require_admin_auth)],
 )
 async def enable_model(
     model_db_id: str, session: AsyncSession = Depends(db_session)
@@ -135,6 +151,7 @@ async def enable_model(
     "/{model_db_id}/disable",
     response_model=ModelRead,
     summary="Disable a model from routing",
+    dependencies=[Depends(require_admin_auth)],
 )
 async def disable_model(
     model_db_id: str, session: AsyncSession = Depends(db_session)
@@ -150,6 +167,7 @@ async def disable_model(
     "/{model_db_id}/reset-circuit",
     response_model=ModelRead,
     summary="Manually reset a model's circuit breaker",
+    dependencies=[Depends(require_admin_auth)],
 )
 async def reset_circuit(
     model_db_id: str, session: AsyncSession = Depends(db_session)

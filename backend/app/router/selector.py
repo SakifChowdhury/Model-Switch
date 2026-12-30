@@ -76,11 +76,29 @@ class ModelCandidate:
     # Average latency in ms over recent successful requests.
     avg_latency_ms: float | None
 
+    # If set and in the future, the model is resting due to a 429 retry-after.
+    rate_limited_until: datetime | None = None
+
+    # Measured tool-calling reliability score (0.0–1.0) from benchmark suite.
+    tool_call_score: float | None = None
+
     def is_circuit_open(self) -> bool:
         """Return True if this model is currently in the circuit-open state."""
         if self.circuit_open_until is None:
             return False
-        return datetime.now(timezone.utc) < self.circuit_open_until
+        until = self.circuit_open_until
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) < until
+
+    def is_rate_limited(self) -> bool:
+        """Return True if this model is currently resting after a 429 retry-after."""
+        if self.rate_limited_until is None:
+            return False
+        until = self.rate_limited_until
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) < until
 
     def effective_latency(self) -> float:
         """Latency used for sorting — unknown latency sorts after known values."""
@@ -164,6 +182,13 @@ def filter_eligible(
                 c.circuit_open_until,
             )
             continue
+        if c.is_rate_limited():
+            logger.debug(
+                "Skipping %s: rate-limited until %s.",
+                c.display_name,
+                c.rate_limited_until,
+            )
+            continue
         eligible.append(c)
 
     return eligible
@@ -173,6 +198,7 @@ def _sort_key(
     c: ModelCandidate,
     preferred_provider: str | None,
     preferred_model_id: str | None,
+    prefer_tools: bool = False,
 ) -> tuple[Any, ...]:
     """
     Build a tuple used as the sort key for a candidate.
@@ -180,9 +206,10 @@ def _sort_key(
     Sort dimensions (ascending = better):
     1. Preferred model pin (0 = preferred, 1 = not)
     2. Preferred provider pin (0 = preferred, 1 = not)
-    3. Priority (lower = higher priority)
-    4. Consecutive failures (fewer = better)
-    5. Average latency (lower = better; inf if unknown)
+    3. Measured tool-call score (when prefer_tools=True; higher score = better)
+    4. Priority (lower = higher priority)
+    5. Consecutive failures (fewer = better)
+    6. Average latency (lower = better; inf if unknown)
     """
     is_preferred_model = not (
         preferred_model_id and c.model_id == preferred_model_id
@@ -190,9 +217,11 @@ def _sort_key(
     is_preferred_provider = not (
         preferred_provider and c.provider_name == preferred_provider
     )
+    tool_rank = -(c.tool_call_score if c.tool_call_score is not None else -1.0) if prefer_tools else 0.0
     return (
         int(is_preferred_model),
         int(is_preferred_provider),
+        tool_rank,
         c.priority,
         c.consecutive_failures,
         c.effective_latency(),
@@ -204,6 +233,7 @@ def rank_candidates(
     *,
     preferred_provider: str | None = None,
     preferred_model_id: str | None = None,
+    prefer_tools: bool = False,
 ) -> list[ModelCandidate]:
     """
     Return *eligible* candidates sorted by routing priority (best first).
@@ -212,7 +242,7 @@ def rank_candidates(
     """
     return sorted(
         candidates,
-        key=lambda c: _sort_key(c, preferred_provider, preferred_model_id),
+        key=lambda c: _sort_key(c, preferred_provider, preferred_model_id, prefer_tools=prefer_tools),
     )
 
 
@@ -224,15 +254,14 @@ def select_model(
     requirements: dict[str, bool] | None = None,
     preferred_provider: str | None = None,
     preferred_model_id: str | None = None,
+    prefer_tools: bool = False,
 ) -> list[ModelCandidate]:
     """
     High-level selector: filter + rank in one call.
 
     Supports capability-based matching via single capability, requirements dict,
-    or required_capabilities list, as well as explicit model preferences.
-
-    Returns an ordered list of candidates to try (best first).  An empty
-    list means no eligible model is available.
+    or required_capabilities list, as well as explicit model preferences and
+    evidence-based tool-call ranking.
     """
     eligible = filter_eligible(
         candidates,
@@ -246,6 +275,7 @@ def select_model(
         eligible,
         preferred_provider=preferred_provider,
         preferred_model_id=preferred_model_id,
+        prefer_tools=prefer_tools,
     )
 
     logger.debug(

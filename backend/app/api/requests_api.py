@@ -11,11 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.security import require_router_auth
 from app.database import db_session
 from app.models.db import RoutingRequest
 from app.schemas.models import RoutingRequestRead
 
-router = APIRouter(prefix="/requests", tags=["requests"])
+router = APIRouter(prefix="/requests", tags=["requests"], dependencies=[Depends(require_router_auth)])
 
 
 @router.get("", response_model=list[RoutingRequestRead], summary="List recent routing requests")

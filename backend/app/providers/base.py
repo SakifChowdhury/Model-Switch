@@ -20,7 +20,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, AsyncIterator
 
 from app.core.exceptions import ConfigurationError
 
@@ -31,9 +31,26 @@ from app.core.exceptions import ConfigurationError
 
 @dataclass(slots=True)
 class NormalizedMessage:
-    """A single chat turn, provider-agnostic."""
-    role: str          # "system" | "user" | "assistant"
-    content: str
+    """A single chat turn, provider-agnostic (supports text, content parts, and tool calls)."""
+    role: str          # "system" | "user" | "assistant" | "tool"
+    content: str | list[dict[str, Any]] | None = ""
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
+    name: str | None = None
+
+    def text_content(self) -> str:
+        """Extract plain text from string or OpenAI-style list content."""
+        if self.content is None:
+            return ""
+        if isinstance(self.content, str):
+            return self.content
+        parts: list[str] = []
+        for item in self.content:
+            if isinstance(item, dict) and item.get("type") == "text":
+                parts.append(str(item.get("text", "")))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "\n".join(parts)
 
 
 @dataclass(slots=True)
@@ -48,6 +65,9 @@ class CompletionRequest:
     model_id: str                     # Provider's own model identifier
     temperature: float | None = None
     max_tokens: int | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
+    stream: bool = False
     extra_params: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -81,6 +101,7 @@ class CompletionResponse:
     raw: dict[str, Any] = field(default_factory=dict)   # Full provider response for debugging
     success: bool = True
     error: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
 
     @property
     def model(self) -> str:
@@ -91,6 +112,16 @@ class CompletionResponse:
     def generated_text(self) -> str:
         """Alias for content."""
         return self.content
+
+
+@dataclass(slots=True)
+class StreamChunk:
+    """One incremental chunk yielded by `stream_complete`."""
+    content: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    finish_reason: str | None = None
+    usage: TokenUsage | None = None
+    model_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -193,6 +224,24 @@ class BaseProviderAdapter(ABC):
         """
 
     # ── Optional hooks ────────────────────────────────────────────────────
+
+    async def stream_complete(self, request: CompletionRequest) -> AsyncIterator[StreamChunk]:
+        """
+        Stream completion chunks. Default implementation falls back to `complete()`
+        and yields a single content/tool_calls chunk followed by finish_reason.
+        """
+        resp = await self.complete(request)
+        if resp.content or resp.tool_calls:
+            yield StreamChunk(
+                content=resp.content or None,
+                tool_calls=resp.tool_calls,
+                model_id=resp.model_id,
+            )
+        yield StreamChunk(
+            finish_reason=resp.finish_reason or ("tool_calls" if resp.tool_calls else "stop"),
+            usage=resp.usage,
+            model_id=resp.model_id,
+        )
 
     async def close(self) -> None:
         """

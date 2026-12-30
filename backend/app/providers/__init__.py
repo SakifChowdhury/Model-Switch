@@ -1,4 +1,5 @@
-from app.providers.google import GoogleAdapter  # noqa: F401
-from app.providers.groq import GroqAdapter  # noqa: F401
-from app.providers.mock import MockProviderAdapter  # noqa: F401
+"""Register all built-in provider adapters on import."""
 
+from app.providers import google, groq, mock, ninerouter, openrouter  # noqa: F401
+
+__all__ = ["google", "groq", "mock", "ninerouter", "openrouter"]

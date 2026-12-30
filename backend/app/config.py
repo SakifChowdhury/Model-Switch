@@ -43,16 +43,6 @@ class Settings(BaseSettings):
         description="SQLAlchemy async-compatible database URL.",
     )
 
-    @field_validator("database_url", mode="before")
-    @classmethod
-    def _adjust_db_url_for_serverless(cls, v: str | None) -> str:
-        import os
-        if v is None or v == "sqlite+aiosqlite:///./model_router.db":
-            if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-                return "sqlite+aiosqlite:////tmp/model_router.db"
-            return "sqlite+aiosqlite:///./model_router.db"
-        return v
-
     # ------------------------------------------------------------------ #
     # Router behaviour
     # ------------------------------------------------------------------ #
@@ -70,21 +60,30 @@ class Settings(BaseSettings):
     request_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
 
     # ------------------------------------------------------------------ #
+    # Security & Auth
+    # ------------------------------------------------------------------ #
+    router_api_key: str | None = Field(default=None, repr=False)
+    admin_api_key: str | None = Field(default=None, repr=False)
+
+    # ------------------------------------------------------------------ #
     # Provider API keys (never hard-coded; read from env only)
     # ------------------------------------------------------------------ #
     openai_api_key: str | None = Field(default=None, repr=False)
     anthropic_api_key: str | None = Field(default=None, repr=False)
     google_api_key: str | None = Field(default=None, repr=False)
+    gemini_api_key: str | None = Field(default=None, repr=False)
     mistral_api_key: str | None = Field(default=None, repr=False)
     cohere_api_key: str | None = Field(default=None, repr=False)
     groq_api_key: str | None = Field(default=None, repr=False)
     together_api_key: str | None = Field(default=None, repr=False)
+    openrouter_api_key: str | None = Field(default=None, repr=False)
+    ninerouter_api_key: str | None = Field(default=None, repr=False)
 
     # ------------------------------------------------------------------ #
     # CORS / server
     # ------------------------------------------------------------------ #
     cors_origins: list[str] = Field(
-        default=["*"],
+        default=["http://localhost:3000", "http://127.0.0.1:3000"],
         description="Allowed CORS origins for the frontend.",
     )
 
@@ -93,14 +92,17 @@ class Settings(BaseSettings):
 
     @field_validator("database_url", mode="before")
     @classmethod
-    def _ensure_async_sqlite(cls, v: str) -> str:
-        """Transparently upgrade plain sqlite:/// to sqlite+aiosqlite:/// and adapt Vercel /tmp DB path."""
+    def _ensure_async_sqlite(cls, v: str | None) -> str:
+        """Transparently upgrade plain sqlite:/// to sqlite+aiosqlite:/// and adapt serverless /tmp DB path."""
         import os
-        if os.environ.get("VERCEL") and ("./model_router.db" in v or v == "sqlite:///model_router.db"):
+        url = v or "sqlite+aiosqlite:///./model_router.db"
+        if (os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME")) and (
+            "./model_router.db" in url or url == "sqlite:///model_router.db"
+        ):
             return "sqlite+aiosqlite:////tmp/model_router.db"
-        if v.startswith("sqlite:///"):
-            return v.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
-        return v
+        if url.startswith("sqlite:///"):
+            return url.replace("sqlite:///", "sqlite+aiosqlite:///", 1)
+        return url
 
 
 

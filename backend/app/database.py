@@ -78,9 +78,19 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def init_db() -> None:
-    """Create all tables that do not yet exist and seed default providers if empty (idempotent)."""
+    """Create all tables that do not yet exist, apply lightweight column migrations, and seed defaults."""
+    from sqlalchemy import text
+
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Idempotent SQLite column additions for existing local DB files.
+        if get_settings().database_url.startswith("sqlite"):
+            cols_res = await conn.execute(text("PRAGMA table_info(models)"))
+            existing_cols = {row[1] for row in cols_res.fetchall()}
+            if "rate_limited_until" not in existing_cols:
+                await conn.execute(text("ALTER TABLE models ADD COLUMN rate_limited_until DATETIME"))
+            if "tool_call_score" not in existing_cols:
+                await conn.execute(text("ALTER TABLE models ADD COLUMN tool_call_score FLOAT"))
     await seed_default_providers_if_empty()
 
 

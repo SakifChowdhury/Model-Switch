@@ -10,6 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import (
+    require_admin_auth,
+    require_router_auth,
+    validate_api_key_env_var,
+    validate_base_url,
+)
 from app.database import db_session
 from app.models.db import Provider
 from app.providers.base import AdapterRegistry
@@ -18,8 +24,8 @@ from app.schemas.models import ProviderCreate, ProviderRead, ProviderUpdate
 router = APIRouter(prefix="/providers", tags=["providers"])
 
 
-@router.get("", response_model=list[ProviderRead], summary="List all registered providers")
-@router.get("/", response_model=list[ProviderRead], include_in_schema=False)
+@router.get("", response_model=list[ProviderRead], summary="List all registered providers", dependencies=[Depends(require_router_auth)])
+@router.get("/", response_model=list[ProviderRead], include_in_schema=False, dependencies=[Depends(require_router_auth)])
 async def list_providers(session: AsyncSession = Depends(db_session)) -> list[ProviderRead]:
     result = await session.execute(select(Provider).order_by(Provider.name))
     providers = result.scalars().all()
@@ -27,15 +33,26 @@ async def list_providers(session: AsyncSession = Depends(db_session)) -> list[Pr
 
 
 @router.post(
-    "/",
+    "",
     response_model=ProviderRead,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new provider",
+    dependencies=[Depends(require_admin_auth)],
+)
+@router.post(
+    "/",
+    response_model=ProviderRead,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+    dependencies=[Depends(require_admin_auth)],
 )
 async def create_provider(
     payload: ProviderCreate,
     session: AsyncSession = Depends(db_session),
 ) -> ProviderRead:
+    validate_api_key_env_var(payload.api_key_env_var)
+    validate_base_url(payload.base_url)
+
     # Validate that the adapter type is known before writing to DB.
     known = AdapterRegistry.available_types()
     if known and payload.adapter_type not in known:
@@ -62,7 +79,7 @@ async def create_provider(
     return ProviderRead.model_validate(provider)
 
 
-@router.get("/{provider_id}", response_model=ProviderRead, summary="Get a provider by ID")
+@router.get("/{provider_id}", response_model=ProviderRead, summary="Get a provider by ID", dependencies=[Depends(require_router_auth)])
 async def get_provider(
     provider_id: str, session: AsyncSession = Depends(db_session)
 ) -> ProviderRead:
@@ -70,12 +87,13 @@ async def get_provider(
     return ProviderRead.model_validate(provider)
 
 
-@router.patch("/{provider_id}", response_model=ProviderRead, summary="Update a provider")
+@router.patch("/{provider_id}", response_model=ProviderRead, summary="Update a provider", dependencies=[Depends(require_admin_auth)])
 async def update_provider(
     provider_id: str,
     payload: ProviderUpdate,
     session: AsyncSession = Depends(db_session),
 ) -> ProviderRead:
+    validate_base_url(payload.base_url)
     provider = await _get_or_404(provider_id, session)
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(provider, field, value)
@@ -88,6 +106,7 @@ async def update_provider(
     "/{provider_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a provider and all its models",
+    dependencies=[Depends(require_admin_auth)],
 )
 async def delete_provider(
     provider_id: str, session: AsyncSession = Depends(db_session)
@@ -101,6 +120,7 @@ async def delete_provider(
     "/adapter-types/available",
     response_model=list[str],
     summary="List registered adapter type slugs",
+    dependencies=[Depends(require_router_auth)],
 )
 async def list_adapter_types() -> list[str]:
     return AdapterRegistry.available_types()

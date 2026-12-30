@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 
@@ -35,6 +35,7 @@ from app.providers.base import (
     CompletionResponse,
     HealthCheckResult,
     ProviderModelInfo,
+    StreamChunk,
     TokenUsage,
 )
 
@@ -87,6 +88,40 @@ class GroqAdapter(BaseProviderAdapter):
 
     # ── Completion ────────────────────────────────────────────────────────
 
+    def _build_payload(self, request: CompletionRequest, model_id: str, *, stream: bool = False) -> dict[str, Any]:
+        serialized_msgs: list[dict[str, Any]] = []
+        for m in request.messages:
+            msg_dict: dict[str, Any] = {"role": m.role}
+            if m.content is not None:
+                msg_dict["content"] = m.content
+            elif not m.tool_calls:
+                msg_dict["content"] = ""
+            if m.tool_calls:
+                msg_dict["tool_calls"] = m.tool_calls
+            if m.tool_call_id:
+                msg_dict["tool_call_id"] = m.tool_call_id
+            if m.name:
+                msg_dict["name"] = m.name
+            serialized_msgs.append(msg_dict)
+
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "messages": serialized_msgs,
+        }
+        if stream:
+            payload["stream"] = True
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.max_tokens is not None:
+            payload["max_tokens"] = request.max_tokens
+        if request.tools:
+            payload["tools"] = request.tools
+        if request.tool_choice is not None:
+            payload["tool_choice"] = request.tool_choice
+        if request.extra_params:
+            payload.update(request.extra_params)
+        return payload
+
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
         """
         Send a chat completion request to Groq and return a normalized response.
@@ -100,20 +135,7 @@ class GroqAdapter(BaseProviderAdapter):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-
-        # Build OpenAI-compatible chat payload
-        payload: dict[str, Any] = {
-            "model": model_id,
-            "messages": [
-                {"role": m.role, "content": m.content} for m in request.messages
-            ],
-        }
-        if request.temperature is not None:
-            payload["temperature"] = request.temperature
-        if request.max_tokens is not None:
-            payload["max_tokens"] = request.max_tokens
-        if request.extra_params:
-            payload.update(request.extra_params)
+        payload = self._build_payload(request, model_id, stream=False)
 
         start_time = time.monotonic()
         try:
@@ -189,7 +211,8 @@ class GroqAdapter(BaseProviderAdapter):
             )
 
         message_obj = first_choice.get("message", {})
-        content = message_obj.get("content", "")
+        content = message_obj.get("content") or ""
+        tool_calls = message_obj.get("tool_calls") or None
         finish_reason = first_choice.get("finish_reason")
 
         # Parse token usage
@@ -212,7 +235,74 @@ class GroqAdapter(BaseProviderAdapter):
             raw=data,
             success=True,
             error=None,
+            tool_calls=tool_calls,
         )
+
+    async def stream_complete(self, request: CompletionRequest) -> AsyncIterator[StreamChunk]:
+        """Native SSE streaming for OpenAI-compatible endpoints (including tool-call deltas)."""
+        api_key = self._get_api_key()
+        client = self._get_client()
+        model_id = request.model_id or self.DEFAULT_MODEL
+        url = f"{self._base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = self._build_payload(request, model_id, stream=True)
+
+        try:
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()
+                    self._handle_http_error(resp, model_id=model_id)
+
+                async for raw_line in resp.aiter_lines():
+                    line = raw_line.strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    usage_data = chunk.get("usage")
+                    usage = (
+                        TokenUsage(
+                            prompt_tokens=usage_data.get("prompt_tokens"),
+                            completion_tokens=usage_data.get("completion_tokens"),
+                            total_tokens=usage_data.get("total_tokens"),
+                        )
+                        if isinstance(usage_data, dict)
+                        else None
+                    )
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        if usage:
+                            yield StreamChunk(usage=usage, model_id=chunk.get("model", model_id))
+                        continue
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    yield StreamChunk(
+                        content=delta.get("content"),
+                        tool_calls=delta.get("tool_calls"),
+                        finish_reason=choice.get("finish_reason"),
+                        usage=usage,
+                        model_id=chunk.get("model", model_id),
+                    )
+        except (httpx.TimeoutException, TimeoutError) as exc:
+            raise ProviderTimeoutError(
+                f"{self.adapter_type} stream timed out: {exc}",
+                provider=self.adapter_type,
+                model_id=model_id,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ProviderUnavailableError(
+                f"{self.adapter_type} stream network error: {exc}",
+                provider=self.adapter_type,
+                model_id=model_id,
+            ) from exc
 
     # ── Health check ──────────────────────────────────────────────────────
 

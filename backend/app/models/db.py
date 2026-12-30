@@ -180,6 +180,12 @@ class Model(Base):
     circuit_open_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Set when provider returns 429 with retry-after; model rests until then.
+    rate_limited_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Measured tool-calling reliability score (0.0–1.0) from benchmark suite.
+    tool_call_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # ── Aggregate statistics ──────────────────────────────────────────────

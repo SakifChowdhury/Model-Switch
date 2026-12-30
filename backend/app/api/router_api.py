@@ -11,6 +11,7 @@ import logging
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import require_router_auth
 from app.database import db_session
 
 from app.router.engine import ModelRouter
@@ -18,7 +19,7 @@ from app.schemas.models import RouterRequest, RouterResponse
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["inference"])
+router = APIRouter(tags=["inference"], dependencies=[Depends(require_router_auth)])
 
 
 @router.post(
