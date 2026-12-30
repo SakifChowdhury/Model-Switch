@@ -305,6 +305,7 @@ class ModelRouter:
             .options(selectinload(Model.provider))
             .where(
                 Model.is_enabled.is_(True),
+                Model.is_available.is_(True),
                 Provider.status == ProviderStatus.ACTIVE,
             )
         )

@@ -101,7 +101,11 @@ async def list_openai_models(session: AsyncSession = Depends(db_session)) -> dic
         select(Model)
         .join(Model.provider)
         .options(selectinload(Model.provider))
-        .where(Model.is_enabled.is_(True), Provider.status == ProviderStatus.ACTIVE)
+        .where(
+            Model.is_enabled.is_(True),
+            Model.is_available.is_(True),
+            Provider.status == ProviderStatus.ACTIVE,
+        )
         .order_by(Model.priority, Model.display_name)
     )
     rows = (await session.execute(stmt)).scalars().all()

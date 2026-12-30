@@ -91,59 +91,104 @@ async def init_db() -> None:
                 await conn.execute(text("ALTER TABLE models ADD COLUMN rate_limited_until DATETIME"))
             if "tool_call_score" not in existing_cols:
                 await conn.execute(text("ALTER TABLE models ADD COLUMN tool_call_score FLOAT"))
+            if "is_available" not in existing_cols:
+                await conn.execute(text("ALTER TABLE models ADD COLUMN is_available BOOLEAN NOT NULL DEFAULT 1"))
+
+            p_cols_res = await conn.execute(text("PRAGMA table_info(providers)"))
+            p_existing = {row[1] for row in p_cols_res.fetchall()}
+            if "rate_limited_until" not in p_existing:
+                await conn.execute(text("ALTER TABLE providers ADD COLUMN rate_limited_until DATETIME"))
     await seed_default_providers_if_empty()
 
 
 async def seed_default_providers_if_empty() -> None:
-    """Register initial Groq and Google Gemini providers and models if DB is empty."""
+    """
+    Register initial Groq and Google Gemini providers/models if DB is empty,
+    and ensure env-configured providers (OpenRouter, opt-in 9Router) exist even
+    on databases that already have providers.
+    """
+    import os
     from sqlalchemy import select
     from app.models.db import Model, Provider, ProviderStatus
 
     factory = get_session_factory()
     async with factory() as session:
         result = await session.execute(select(Provider))
-        if result.scalars().first() is not None:
-            return
+        existing_providers = {p.name: p for p in result.scalars().all()}
 
-        groq_p = Provider(
-            name="groq",
-            display_name="Groq Cloud",
-            adapter_type="groq",
-            api_key_env_var="GROQ_API_KEY",
-            status=ProviderStatus.ACTIVE,
-        )
-        session.add(groq_p)
-        await session.flush()
+        if not existing_providers:
+            groq_p = Provider(
+                name="groq",
+                display_name="Groq Cloud",
+                adapter_type="groq",
+                api_key_env_var="GROQ_API_KEY",
+                status=ProviderStatus.ACTIVE,
+            )
+            session.add(groq_p)
+            await session.flush()
 
-        groq_m = Model(
-            provider_id=groq_p.id,
-            model_id="llama-3.1-8b-instant",
-            display_name="Groq Llama 3.1 8B Instant",
-            capabilities=["chat", "fast"],
-            priority=1,
-            is_enabled=True,
-        )
-        session.add(groq_m)
+            groq_m = Model(
+                provider_id=groq_p.id,
+                model_id="llama-3.1-8b-instant",
+                display_name="Groq Llama 3.1 8B Instant",
+                capabilities=["chat", "fast", "tools"],
+                priority=1,
+                is_enabled=True,
+                is_available=True,
+            )
+            session.add(groq_m)
 
-        google_p = Provider(
-            name="google",
-            display_name="Google Gemini",
-            adapter_type="google",
-            api_key_env_var="GEMINI_API_KEY",
-            status=ProviderStatus.ACTIVE,
-        )
-        session.add(google_p)
-        await session.flush()
+            google_p = Provider(
+                name="google",
+                display_name="Google Gemini",
+                adapter_type="google",
+                api_key_env_var="GEMINI_API_KEY",
+                status=ProviderStatus.ACTIVE,
+            )
+            session.add(google_p)
+            await session.flush()
 
-        google_m = Model(
-            provider_id=google_p.id,
-            model_id="gemini-2.5-flash",
-            display_name="Gemini 2.5 Flash",
-            capabilities=["chat", "fast", "general"],
-            priority=2,
-            is_enabled=True,
-        )
-        session.add(google_m)
+            google_m = Model(
+                provider_id=google_p.id,
+                model_id="gemini-2.5-flash",
+                display_name="Gemini 2.5 Flash",
+                capabilities=["chat", "fast", "general", "tools"],
+                priority=2,
+                is_enabled=True,
+                is_available=True,
+            )
+            session.add(google_m)
+            existing_providers["groq"] = groq_p
+            existing_providers["google"] = google_p
+
+        # Auto-register OpenRouter whenever OPENROUTER_API_KEY is present (even on existing DBs)
+        if os.environ.get("OPENROUTER_API_KEY") and "openrouter" not in existing_providers:
+            or_p = Provider(
+                name="openrouter",
+                display_name="OpenRouter (Free)",
+                adapter_type="openrouter",
+                api_key_env_var="OPENROUTER_API_KEY",
+                base_url="https://openrouter.ai/api/v1",
+                status=ProviderStatus.ACTIVE,
+            )
+            session.add(or_p)
+            existing_providers["openrouter"] = or_p
+
+        # Register 9Router ONLY when explicitly opted in via NINEROUTER_ENABLED=true
+        nine_enabled = os.environ.get("NINEROUTER_ENABLED", "").strip().lower() in ("1", "true", "yes")
+        if nine_enabled and "ninerouter" not in existing_providers:
+            nine_url = os.environ.get("NINEROUTER_BASE_URL", "http://127.0.0.1:20128/v1")
+            nine_p = Provider(
+                name="ninerouter",
+                display_name="9Router (Local)",
+                adapter_type="ninerouter",
+                api_key_env_var="NINEROUTER_API_KEY",
+                base_url=nine_url,
+                status=ProviderStatus.ACTIVE,
+            )
+            session.add(nine_p)
+            existing_providers["ninerouter"] = nine_p
+
         await session.commit()
 
 

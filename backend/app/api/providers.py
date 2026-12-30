@@ -79,6 +79,31 @@ async def create_provider(
     return ProviderRead.model_validate(provider)
 
 
+@router.post(
+    "/sync",
+    summary="Sync live models for all active dynamic providers (OpenRouter, 9Router)",
+    dependencies=[Depends(require_admin_auth)],
+)
+async def sync_all(session: AsyncSession = Depends(db_session)) -> dict:
+    from app.services.sync import sync_all_providers
+    results = await sync_all_providers(session)
+    return {"synced": results}
+
+
+@router.post(
+    "/{provider_id}/sync",
+    summary="Sync live models for a specific provider",
+    dependencies=[Depends(require_admin_auth)],
+)
+async def sync_one(
+    provider_id: str, session: AsyncSession = Depends(db_session)
+) -> dict:
+    from app.services.sync import sync_provider_models
+    provider = await _get_or_404(provider_id, session)
+    result = await sync_provider_models(session, provider)
+    return {"synced": {provider.name: result}}
+
+
 @router.get("/{provider_id}", response_model=ProviderRead, summary="Get a provider by ID", dependencies=[Depends(require_router_auth)])
 async def get_provider(
     provider_id: str, session: AsyncSession = Depends(db_session)

@@ -46,8 +46,21 @@ class OpenRouterAdapter(GroqAdapter):
             client=client,
         )
 
-    async def list_models(self, *, free_only: bool = True) -> list[ProviderModelInfo]:
-        """Fetch live models from OpenRouter (defaulting to `:free` models only)."""
+    async def list_models(
+        self,
+        *,
+        free_only: bool = True,
+        tools_only: bool = True,
+        text_output_only: bool = True,
+    ) -> list[ProviderModelInfo]:
+        """
+        Fetch live models from OpenRouter.
+
+        By default imports only models that are:
+          1. Free (`:free` suffix or prompt=0 & completion=0)
+          2. Text-outputting (`"text"` in `architecture.output_modalities`)
+          3. Tool-capable (`"tools"` in `supported_parameters`)
+        """
         client = self._get_client()
         url = f"{self._base_url}/models"
         headers: dict[str, str] = {}
@@ -93,10 +106,26 @@ class OpenRouterAdapter(GroqAdapter):
             if free_only and not is_free:
                 continue
 
-            caps = ["chat"]
+            arch = m.get("architecture") or {}
+            out_mods = arch.get("output_modalities")
+            modality_str = str(arch.get("modality") or "")
+            if text_output_only:
+                if isinstance(out_mods, list):
+                    if "text" not in [str(x).lower() for x in out_mods]:
+                        continue
+                elif modality_str and "->text" not in modality_str.lower():
+                    continue
+
             supported_params = m.get("supported_parameters") or []
-            if "tools" in supported_params:
+            supports_tools = "tools" in supported_params
+            if tools_only and not supports_tools:
+                continue
+
+            caps = ["chat"]
+            if supports_tools:
                 caps.append("tools")
+            if is_free:
+                caps.append("free")
 
             results.append(
                 ProviderModelInfo(

@@ -114,6 +114,10 @@ class Provider(Base):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default=ProviderStatus.ACTIVE
     )
+    # Set when an account-wide provider rate limit is hit (e.g. OpenRouter daily limit).
+    rate_limited_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Arbitrary provider-level configuration stored as JSON.
     extra_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -171,6 +175,8 @@ class Model(Base):
     # Lower number = higher priority (tried first).
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Tracks whether this model is currently present in the provider's live model list.
+    is_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     # ── Health & circuit-breaker ──────────────────────────────────────────
     health_status: Mapped[str] = mapped_column(

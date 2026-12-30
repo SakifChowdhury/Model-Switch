@@ -46,3 +46,13 @@ class NineRouterAdapter(GroqAdapter):
     def _get_api_key(self) -> str:
         # Local 9Router may not require a key; allow empty/placeholder if unset.
         return os.environ.get(self._api_key_env_var) or "local-ninerouter"
+
+    async def list_models(self) -> list[Any]:
+        """
+        Load models from 9Router's /v1/models endpoint.
+        Never labels models as `free` unless the user explicitly marks them free.
+        """
+        models = await super().list_models()
+        for m in models:
+            m.capabilities = [c for c in m.capabilities if c.lower() != "free"]
+        return models

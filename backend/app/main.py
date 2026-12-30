@@ -47,8 +47,24 @@ logger = logging.getLogger(__name__)
 # Lifespan
 # ─────────────────────────────────────────────────────────────────────────────
 
+async def _background_startup_sync() -> None:
+    """Non-blocking startup model sync; never crashes or blocks app boot."""
+    from app.database import get_session
+    from app.services.sync import sync_all_providers
+
+    try:
+        async with get_session() as session:
+            results = await sync_all_providers(session)
+            if results:
+                logger.info("Startup model sync completed: %s", results)
+    except Exception as exc:
+        logger.warning("Startup model sync skipped/failed (non-fatal): %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    import asyncio
+
     settings = get_settings()
     logging.basicConfig(
         level=getattr(logging, settings.log_level),
@@ -57,7 +73,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting %s v%s", settings.app_name, settings.app_version)
     await init_db()
     logger.info("Database initialised.")
+    sync_task = asyncio.create_task(_background_startup_sync())
     yield
+    if not sync_task.done():
+        sync_task.cancel()
     logger.info("Shutting down.")
 
 

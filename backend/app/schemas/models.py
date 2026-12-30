@@ -122,6 +122,7 @@ class ModelRead(_Base):
     context_window: int | None
     priority: int
     is_enabled: bool
+    is_available: bool = True
     stats: ModelStats
     created_at: datetime
     updated_at: datetime
@@ -138,6 +139,7 @@ class ModelRead(_Base):
             context_window=m.context_window,
             priority=m.priority,
             is_enabled=m.is_enabled,
+            is_available=getattr(m, "is_available", True),
             stats=ModelStats(
                 total_requests=m.total_requests,
                 successful_requests=m.successful_requests,
